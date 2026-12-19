@@ -773,6 +773,16 @@ Please see the [CHANGELOG.md](CHANGELOG.md) for more information on what has cha
 
 ---
 
+## Built by Golden Code
+
+Laravel Media Vault is maintained by Mohamed Samy, senior Laravel backend developer at [Golden Code](https://goldencodee.com/en?utm_source=github&utm_medium=readme&utm_campaign=directory-setup&utm_content=media-vault), a Cairo-based team building websites, stores, apps and custom back ends for businesses in Egypt and Saudi Arabia.
+
+Need a custom Laravel back end, large file handling, or integrations with stores, couriers or payment gateways?
+- [Web development services](https://goldencodee.com/en/services/web-development?utm_source=github&utm_medium=readme&utm_campaign=directory-setup&utm_content=media-vault)
+- [Contact Golden Code](https://goldencodee.com/en/contact?utm_source=github&utm_medium=readme&utm_campaign=directory-setup&utm_content=media-vault)
+
+---
+
 ## 18. License
 
 The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
