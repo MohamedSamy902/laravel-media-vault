@@ -1,5 +1,5 @@
 /**
- * Advanced File Upload JS Client
+ * Laravel Media Vault JS Client
  *
  * Provides resumable chunked file transfers, concurrent multi-file upload support,
  * localStorage state persistence per file, and auto-detection of interrupted uploads on page load.
@@ -15,6 +15,15 @@ document.addEventListener('DOMContentLoaded', function () {
      */
     function getFileFingerprint(file) {
         return STORAGE_PREFIX + `${file.name}_${file.size}_${file.lastModified}`;
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     /**
@@ -80,10 +89,14 @@ document.addEventListener('DOMContentLoaded', function () {
         constructor(file, options = {}) {
             this.file = file;
             this.options = options;
-            this.chunkSize = options.chunkSize || 5 * 1024 * 1024; // 5MB default
+            const configuredChunk = (typeof window !== 'undefined' && window.MEDIA_VAULT_CHUNK_SIZE)
+                ? Number(window.MEDIA_VAULT_CHUNK_SIZE)
+                : null;
+            this.chunkSize = options.chunkSize || configuredChunk || 5 * 1024 * 1024; // 5MB default
             this.totalChunks = Math.ceil(file.size / this.chunkSize);
             this.fingerprint = getFileFingerprint(file);
             this.sessionId = null;
+            this.sessionToken = null;
             this.uploadedChunks = new Set();
             this.isAborted = false;
         }
@@ -97,6 +110,9 @@ document.addEventListener('DOMContentLoaded', function () {
             if (storedData) {
                 if (!this.sessionId && storedData.sessionId) {
                     this.sessionId = storedData.sessionId;
+                }
+                if (!this.sessionToken && storedData.sessionToken) {
+                    this.sessionToken = storedData.sessionToken;
                 }
                 if (Array.isArray(storedData.uploadedChunkIndexes)) {
                     storedData.uploadedChunkIndexes.forEach(idx => this.uploadedChunks.add(idx));
@@ -123,6 +139,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     // Update localStorage after each successful chunk
                     AfuStorage.save(this.fingerprint, {
                         sessionId: this.sessionId,
+                        sessionToken: this.sessionToken,
                         fileName: this.file.name,
                         fileSize: this.file.size,
                         totalChunks: this.totalChunks,
@@ -161,10 +178,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (this.sessionId) {
                     formData.append('sessionId', this.sessionId);
                 }
+                if (this.sessionToken) {
+                    formData.append('sessionToken', this.sessionToken);
+                }
 
                 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
                 const xhr = new XMLHttpRequest();
-                const uploadUrl = this.options.uploadUrl || '/media-vault/upload';
+                const defaultPrefix = (typeof window !== 'undefined' && window.MEDIA_VAULT_UI_PREFIX) || '/media-vault';
+                const uploadUrl = this.options.uploadUrl || `${defaultPrefix.replace(/\/$/, '')}/upload`;
 
                 xhr.open('POST', uploadUrl, true);
                 if (csrfToken) {
@@ -178,6 +199,10 @@ document.addEventListener('DOMContentLoaded', function () {
                             const sId = resp.sessionId || resp.result?.sessionId;
                             if (sId && !this.sessionId) {
                                 this.sessionId = sId;
+                            }
+                            const sToken = resp.sessionToken || resp.result?.sessionToken;
+                            if (sToken && !this.sessionToken) {
+                                this.sessionToken = sToken;
                             }
                             resolve(resp);
                         } catch (e) {
@@ -216,13 +241,16 @@ document.addEventListener('DOMContentLoaded', function () {
         const pending = AfuStorage.getAllPending();
         if (pending.length === 0) return;
 
-        const prefix = options.routePrefix || '/media-vault';
+        const prefix = options.routePrefix
+            || (typeof window !== 'undefined' && window.MEDIA_VAULT_UI_PREFIX)
+            || '/media-vault';
         const container = document.getElementById(options.containerId || 'afu-resume-container') || createDefaultResumeContainer();
 
         for (const item of pending) {
             try {
                 // Query server for ground truth session status
-                const res = await fetch(`${prefix}/sessions/${item.sessionId}/status`, {
+                const tokenQuery = item.sessionToken ? `?sessionToken=${encodeURIComponent(item.sessionToken)}` : '';
+                const res = await fetch(`${prefix}/sessions/${item.sessionId}/status${tokenQuery}`, {
                     headers: { 'Accept': 'application/json' }
                 });
 
@@ -257,7 +285,7 @@ document.addEventListener('DOMContentLoaded', function () {
         card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center;">
                 <div>
-                    <strong>📄 Interrupted Upload Detected:</strong> ${localItem.fileName} 
+                    <strong>📄 Interrupted Upload Detected:</strong> ${escapeHtml(localItem.fileName)} 
                     <span style="color:#666; font-size:0.9em;">(${percent}% completed)</span>
                 </div>
                 <div>

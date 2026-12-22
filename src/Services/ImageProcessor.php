@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace MohamedSamy902\LaravelMediaVault\Services;
 
 use Intervention\Image\ImageManager;
@@ -101,8 +103,9 @@ final class ImageProcessor implements ImageProcessorContract
                     $xOffset  = (int) ($watermark['x_offset'] ?? 10);
                     $yOffset  = (int) ($watermark['y_offset'] ?? 10);
                     $position = $watermark['position'] ?? 'bottom-right';
+                    $opacity  = (int) ($watermark['opacity'] ?? 100);
 
-                    $image->place($watermarkPath, $position, $xOffset, $yOffset);
+                    $image->place($watermarkPath, $position, $xOffset, $yOffset, $opacity);
                 } else {
                     Log::warning("Watermark file not found: {$watermarkPath}");
                 }
@@ -115,8 +118,22 @@ final class ImageProcessor implements ImageProcessorContract
                     Log::warning("Disallowed image filter skipped: {$filter}");
                     continue;
                 }
-                if (method_exists($image, $filter)) {
-                    $image->$filter($value);
+                if ($filter === 'greyscale') {
+                    $image->greyscale();
+                } elseif ($filter === 'flip') {
+                    in_array($value, ['h', 'horizontal', 'flop'], true) ? $image->flop() : $image->flip();
+                } elseif ($filter === 'brightness') {
+                    $image->brightness((int) $value);
+                } elseif ($filter === 'contrast') {
+                    $image->contrast((int) $value);
+                } elseif ($filter === 'blur') {
+                    $image->blur((int) $value);
+                } elseif ($filter === 'sharpen') {
+                    $image->sharpen((int) $value);
+                } elseif ($filter === 'pixelate') {
+                    $image->pixelate((int) $value);
+                } elseif ($filter === 'rotate') {
+                    $image->rotate((float) $value);
                 }
             }
 

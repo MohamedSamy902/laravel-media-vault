@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace MohamedSamy902\LaravelMediaVault\Contracts;
 
 use MohamedSamy902\LaravelMediaVault\ValueObjects\QuotaInfo;
@@ -58,4 +60,13 @@ interface QuotaManagerContract
      * @return bool
      */
     public function hasAvailableSpace(int|string $userId, int $bytes): bool;
+
+    /**
+     * Serialize quota check and the following store for one owner.
+     *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    public function runExclusive(int $userId, int $bytes, callable $callback): mixed;
 }

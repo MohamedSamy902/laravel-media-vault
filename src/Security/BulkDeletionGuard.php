@@ -7,12 +7,18 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use MohamedSamy902\LaravelMediaVault\Contracts\FileRepositoryContract;
+use MohamedSamy902\LaravelMediaVault\Support\FileAuthorization;
 
 class BulkDeletionGuard
 {
-    public function __construct(protected FileRepositoryContract $repository)
-    {
+    public function __construct(
+        protected FileRepositoryContract $repository,
+        ?FileAuthorization $authorization = null,
+    ) {
+        $this->authorization = $authorization ?? app(FileAuthorization::class);
     }
+
+    protected FileAuthorization $authorization;
 
     /**
      * Generates a preview and a token for bulk deletion.
@@ -21,7 +27,7 @@ class BulkDeletionGuard
      * @param string $source
      * @return array<string, mixed>
      */
-    public function preview(array $paths, string $source = 'dashboard'): array
+    public function preview(array $paths, string $source = 'dashboard', bool $forceHardDelete = false): array
     {
         $count = count($paths);
         $token = Str::random(60);
@@ -31,6 +37,7 @@ class BulkDeletionGuard
             'source' => $source,
             'user_id' => Auth::id(),
             'ip' => request()->ip(),
+            'force' => $forceHardDelete,
         ];
 
         Cache::put("bulk_delete_{$token}", $context, 3600); // 1 hour validity
@@ -63,10 +70,17 @@ class BulkDeletionGuard
             if ($context['user_id'] !== Auth::id() || $context['ip'] !== request()->ip()) {
                 throw new \RuntimeException('Unauthorized token usage. Token context mismatch.');
             }
+
+            if ((bool) ($context['force'] ?? false) !== $forceHardDelete) {
+                throw new \RuntimeException('Bulk deletion token does not match the requested action. Please preview again.');
+            }
         }
 
         $deleted = 0;
         foreach ($context['paths'] as $path) {
+            if (!is_string($path) || $this->authorization->isUnauthorizedToModify($path)) {
+                continue;
+            }
             if ($this->repository->delete($path, $forceHardDelete)) {
                 $deleted++;
             }

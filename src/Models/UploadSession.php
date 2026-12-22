@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @property int         $id
  * @property string      $session_id      UUID used in client requests
+ * @property string|null $session_token_hash
+ * @property string|null $session_token   Plain token returned once at session start; not persisted
  * @property int|null    $user_id
  * @property string      $original_name
  * @property string      $disk
@@ -22,7 +24,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string      $mime_type
  * @property int         $total_size      Expected total file size in bytes
  * @property int         $total_chunks    Total number of chunks expected
- * @property array       $received_chunks Array indexed by chunk number, true = received
+ * @property array<int, bool> $received_chunks Array indexed by chunk number, true = received
  * @property string      $status          pending | assembling | complete | failed
  * @property string|null $assembled_path  Storage path after all chunks are assembled
  * @property \Illuminate\Support\Carbon|null $expires_at
@@ -37,6 +39,7 @@ class UploadSession extends Model
 
     protected $fillable = [
         'session_id',
+        'session_token_hash',
         'user_id',
         'original_name',
         'disk',

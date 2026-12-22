@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace MohamedSamy902\LaravelMediaVault\Security;
 
 use MohamedSamy902\LaravelMediaVault\Contracts\SsrfValidatorContract;
@@ -12,7 +14,8 @@ use MohamedSamy902\LaravelMediaVault\Exceptions\SsrfException;
  *  1. Only HTTP/HTTPS schemes are allowed
  *  2. Hostname resolves via DNS
  *  3. Resolved IP is not in any private/reserved range (IPv4 + IPv6)
- *  4. Optional domain allowlist enforcement
+ *  4. IPv4-mapped IPv6 addresses (::ffff:x.x.x.x) are unwrapped and checked as IPv4
+ *  5. Optional domain allowlist enforcement
  */
 final class SsrfValidator implements SsrfValidatorContract
 {
@@ -45,6 +48,8 @@ final class SsrfValidator implements SsrfValidatorContract
     private const BLOCKED_CIDRS_V6 = [
         ['::1',          128], // Loopback
         ['::',           128], // Unspecified
+        ['::ffff:0:0',   96],  // IPv4-mapped IPv6 (must not bypass IPv4 checks)
+        ['64:ff9b::',    96],  // NAT64 well-known prefix
         ['fc00::',       7],   // Unique local (ULA)
         ['fe80::',       10],  // Link-local
         ['ff00::',       8],   // Multicast
@@ -61,7 +66,6 @@ final class SsrfValidator implements SsrfValidatorContract
             throw new SsrfException("Invalid or unparsable URL: {$url}");
         }
 
-        // 1. Scheme check — only http and https allowed
         $scheme = strtolower($parsed['scheme'] ?? '');
         if (!in_array($scheme, ['http', 'https'], true)) {
             throw new SsrfException(
@@ -71,12 +75,10 @@ final class SsrfValidator implements SsrfValidatorContract
 
         $host = $parsed['host'];
 
-        // Strip IPv6 brackets if present (e.g. [::1] -> ::1)
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
             $host = substr($host, 1, -1);
         }
 
-        // 2. Domain allowlist enforcement
         $allowedDomains = config('media-vault.url_upload.allowed_domains', []);
         if (!empty($allowedDomains)) {
             $hostToCheck = $parsed['host'];
@@ -87,7 +89,6 @@ final class SsrfValidator implements SsrfValidatorContract
             }
         }
 
-        // 3. Resolve hostname — block if it already looks like a raw IP
         if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
             $this->assertNotPrivateIpV4($host, $url);
             return $host;
@@ -98,40 +99,74 @@ final class SsrfValidator implements SsrfValidatorContract
             return $host;
         }
 
-        // DNS resolution
-        $resolved = gethostbyname($host);
+        $ipv4Addresses = $this->resolveIpv4Addresses($host);
+        $ipv6Addresses = $this->resolveIpv6Addresses($host);
 
-        if ($resolved === $host) {
+        if ($ipv4Addresses === [] && $ipv6Addresses === []) {
             throw new SsrfException(
                 "Could not resolve hostname [{$host}] to an IP address."
             );
         }
 
-        $this->assertNotPrivateIpV4($resolved, $url);
+        foreach ($ipv4Addresses as $ipv4) {
+            $this->assertNotPrivateIpV4($ipv4, $url);
+        }
 
-        // Also check AAAA records for IPv6
-        $records = [];
+        foreach ($ipv6Addresses as $ipv6) {
+            $this->assertNotPrivateIpV6($ipv6, $url);
+        }
+
+        return $ipv4Addresses[0] ?? $ipv6Addresses[0];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveIpv4Addresses(string $host): array
+    {
+        $addresses = [];
+
         try {
-            $result = dns_get_record($host, DNS_AAAA);
-            $records = $result ?: [];
+            $records = dns_get_record($host, DNS_A) ?: [];
+            foreach ($records as $record) {
+                if (!empty($record['ip']) && is_string($record['ip'])) {
+                    $addresses[] = $record['ip'];
+                }
+            }
+        } catch (\ErrorException $e) {
+            \Illuminate\Support\Facades\Log::debug("DNS A lookup failed for host [{$host}]: " . $e->getMessage());
+        }
+
+        if ($addresses === []) {
+            $resolved = gethostbyname($host);
+            if ($resolved !== $host) {
+                $addresses[] = $resolved;
+            }
+        }
+
+        return array_values(array_unique($addresses));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveIpv6Addresses(string $host): array
+    {
+        $addresses = [];
+
+        try {
+            $records = dns_get_record($host, DNS_AAAA) ?: [];
+            foreach ($records as $record) {
+                if (!empty($record['ipv6']) && is_string($record['ipv6'])) {
+                    $addresses[] = $record['ipv6'];
+                }
+            }
         } catch (\ErrorException $e) {
             \Illuminate\Support\Facades\Log::debug("DNS AAAA lookup failed for host [{$host}]: " . $e->getMessage());
         }
-        
-        if (is_array($records)) {
-            foreach ($records as $record) {
-                if (!empty($record['ipv6'])) {
-                    $this->assertNotPrivateIpV6($record['ipv6'], $url);
-                }
-            }
-        }
-        
-        return $resolved;
-    }
 
-    // -------------------------------------------------------------------------
-    // Private helpers
-    // -------------------------------------------------------------------------
+        return array_values(array_unique($addresses));
+    }
 
     private function assertNotPrivateIpV4(string $ip, string $url): void
     {
@@ -146,6 +181,12 @@ final class SsrfValidator implements SsrfValidatorContract
 
     private function assertNotPrivateIpV6(string $ip, string $url): void
     {
+        $mappedV4 = $this->unwrapEmbeddedIpv4($ip);
+        if ($mappedV4 !== null) {
+            $this->assertNotPrivateIpV4($mappedV4, $url);
+            return;
+        }
+
         foreach (self::BLOCKED_CIDRS_V6 as [$cidr, $prefix]) {
             if ($this->ipV6InCidr($ip, $cidr, $prefix)) {
                 throw new SsrfException(
@@ -153,6 +194,28 @@ final class SsrfValidator implements SsrfValidatorContract
                 );
             }
         }
+    }
+
+    private function unwrapEmbeddedIpv4(string $ip): ?string
+    {
+        $bin = inet_pton($ip);
+        if ($bin === false || strlen($bin) !== 16) {
+            return null;
+        }
+
+        $mapped = substr($bin, 0, 10) === str_repeat("\0", 10) && substr($bin, 10, 2) === "\xff\xff";
+        $compatible = substr($bin, 0, 12) === str_repeat("\0", 12)
+            && substr($bin, 12, 4) !== "\0\0\0\0"
+            && substr($bin, 12, 4) !== "\0\0\0\1";
+        $nat64 = substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8);
+
+        if (!$mapped && !$compatible && !$nat64) {
+            return null;
+        }
+
+        $v4 = inet_ntop(substr($bin, 12, 4));
+
+        return is_string($v4) ? $v4 : null;
     }
 
     private function ipV4InCidr(string $ip, string $cidr, int $prefix): bool
@@ -181,13 +244,11 @@ final class SsrfValidator implements SsrfValidatorContract
         $bytes  = (int) ceil($prefix / 8);
         $remain = $prefix % 8;
 
-        // Compare full bytes
         if (substr($ipBin, 0, $bytes - ($remain > 0 ? 1 : 0))
             !== substr($cidrBin, 0, $bytes - ($remain > 0 ? 1 : 0))) {
             return false;
         }
 
-        // Compare the partial byte if prefix is not byte-aligned
         if ($remain > 0) {
             $byteIndex = $bytes - 1;
             $mask      = 0xFF << (8 - $remain) & 0xFF;

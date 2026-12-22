@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MohamedSamy902\LaravelMediaVault\Traits;
 
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use InvalidArgumentException;
 use MohamedSamy902\LaravelMediaVault\Models\FileUpload;
 
 /**
@@ -12,16 +13,113 @@ use MohamedSamy902\LaravelMediaVault\Models\FileUpload;
  *
  * Add this trait to any Eloquent model that owns uploaded files.
  * Provides relationships and helper methods for retrieving media.
+ *
+ * @property \Illuminate\Database\Eloquent\Collection<int, FileUpload> $uploads
  */
 trait HasUploads
 {
     /**
      * Polymorphic relationship to the MediaVault model.
+     *
+     * @return MorphMany<FileUpload, $this>
      */
     public function uploads(): MorphMany
     {
         $model = config('media-vault.database.model', FileUpload::class);
+        if (!is_string($model) || !is_a($model, FileUpload::class, true)) {
+            $model = FileUpload::class;
+        }
+
         return $this->morphMany($model, 'model');
+    }
+
+    /**
+     * Link an existing upload record to this model and mark it as used.
+     *
+     * @param int|FileUpload|string $file  Record id, model instance, or storage path
+     * @param array<string, mixed>  $attributes  Extra columns to persist on the upload row
+     */
+    public function attachUpload(int|FileUpload|string $file, array $attributes = []): FileUpload
+    {
+        $upload = $this->resolveUploadReference($file);
+
+        if (!$this->exists) {
+            throw new InvalidArgumentException('Save the model before attaching uploads.');
+        }
+
+        $upload->forceFill(array_merge([
+            'model_type' => $this->getMorphClass(),
+            'model_id'   => $this->getKey(),
+            'is_used'    => true,
+        ], $attributes))->save();
+
+        return $upload->fresh();
+    }
+
+    /**
+     * Alias for {@see attachUpload()}.
+     */
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    public function markUploadAsUsed(int|FileUpload|string $file, array $attributes = []): FileUpload
+    {
+        return $this->attachUpload($file, $attributes);
+    }
+
+    /**
+     * Mark an upload as unused and optionally clear polymorphic ownership.
+     */
+    public function detachUpload(int|FileUpload|string $file, bool $clearOwnership = true): FileUpload
+    {
+        $upload = $this->resolveUploadReference($file);
+        $this->assertUploadBelongsToModel($upload);
+
+        $payload = ['is_used' => false];
+        if ($clearOwnership) {
+            $payload['model_type'] = null;
+            $payload['model_id'] = null;
+        }
+
+        $upload->forceFill($payload)->save();
+
+        return $upload->fresh();
+    }
+
+    /**
+     * @param int|FileUpload|string $file
+     */
+    protected function resolveUploadReference(int|FileUpload|string $file): FileUpload
+    {
+        if ($file instanceof FileUpload) {
+            return $file;
+        }
+
+        $modelClass = config('media-vault.database.model', FileUpload::class);
+        /** @var class-string<FileUpload> $modelClass */
+
+        if (is_int($file)) {
+            $upload = $modelClass::query()->find($file);
+            if (!$upload) {
+                throw new InvalidArgumentException("Upload record [{$file}] was not found.");
+            }
+
+            return $upload;
+        }
+
+        $upload = $modelClass::query()->where('path', $file)->first();
+        if (!$upload) {
+            throw new InvalidArgumentException("Upload with path [{$file}] was not found.");
+        }
+
+        return $upload;
+    }
+
+    protected function assertUploadBelongsToModel(FileUpload $upload): void
+    {
+        if ($upload->model_type !== $this->getMorphClass() || (int) $upload->model_id !== (int) $this->getKey()) {
+            throw new InvalidArgumentException('Upload is not attached to this model.');
+        }
     }
 
     /**
@@ -61,7 +159,7 @@ trait HasUploads
      */
     public function getThumbnails(): array
     {
-        $upload = $this->uploads()->images()->latest()->first();
+        $upload = $this->uploads()->where('type', 'image')->latest()->first();
         if (!$upload) {
             return [];
         }

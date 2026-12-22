@@ -45,6 +45,76 @@ final class FileValidator
         if ($validator->fails()) {
             throw new RuntimeException($validator->errors()->first());
         }
+
+        $this->assertNotActiveContent($file, $mimeType);
+        $this->assertMagicMimeMatches($file, $mimeType);
+    }
+
+    /**
+     * Rejects browser-executable uploads that would become stored XSS on a public disk.
+     */
+    private function assertNotActiveContent(UploadedFile $file, string $mimeType): void
+    {
+        $blockedExtensions = config('media-vault.security.blocked_extensions', []);
+        $blockedMimes = config('media-vault.security.blocked_mimes', []);
+
+        $extension = strtolower(pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION));
+        if ($extension !== '' && in_array($extension, $blockedExtensions, true)) {
+            throw new RuntimeException("File extension [.{$extension}] is not allowed.");
+        }
+
+        $mime = strtolower($mimeType);
+        if (in_array($mime, $blockedMimes, true)) {
+            throw new RuntimeException("MIME type [{$mime}] is not allowed.");
+        }
+    }
+
+    /**
+     * Optionally compare binary magic bytes with the declared MIME type.
+     */
+    private function assertMagicMimeMatches(UploadedFile $file, string $declaredMime): void
+    {
+        if (!config('media-vault.security.strict_mime_validation', false)) {
+            return;
+        }
+
+        $realPath = $file->getRealPath();
+        if (!$realPath || !is_readable($realPath)) {
+            throw new RuntimeException('Unable to inspect uploaded file contents.');
+        }
+
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $detected = $finfo->file($realPath);
+        if (!is_string($detected) || $detected === '') {
+            throw new RuntimeException('Unable to detect uploaded file contents.');
+        }
+
+        $normalize = static function (string $mime): string {
+            $mime = strtolower($mime);
+            return $mime === 'image/jpg' ? 'image/jpeg' : $mime;
+        };
+
+        $declared = $normalize($declaredMime);
+        $detected = $normalize($detected);
+
+        // Allow octet-stream only when finfo also reports octet-stream/empty.
+        if (
+            in_array($declared, ['application/octet-stream', 'binary/octet-stream'], true)
+            && in_array($detected, ['application/octet-stream', 'binary/octet-stream', 'inode/x-empty'], true)
+        ) {
+            return;
+        }
+
+        if ($declared !== $detected) {
+            // SVG uploads often report text/plain or text/xml via finfo.
+            if (str_contains($declared, 'svg') && (str_contains($detected, 'svg') || str_starts_with($detected, 'text/'))) {
+                return;
+            }
+
+            throw new RuntimeException(
+                "File content MIME [{$detected}] does not match declared MIME [{$declared}]."
+            );
+        }
     }
 
     /**

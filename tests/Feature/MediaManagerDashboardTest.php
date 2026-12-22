@@ -213,7 +213,8 @@ class MediaManagerDashboardTest extends TestCase
         $this->assertTrue(Storage::disk('public')->exists('thumb_small_f1.jpg'));
 
         $previewResponse = $this->postJson(route('media-vault.media.bulk-destroy-preview'), [
-            'ids' => [base64_encode($file1->path)]
+            'ids' => [base64_encode($file1->path)],
+            'force' => true,
         ]);
         $token = $previewResponse->json('preview.token');
 
@@ -239,6 +240,6 @@ class MediaManagerDashboardTest extends TestCase
         $response = $this->postJson(route('media-vault.scan'));
         
         $response->assertStatus(200)
-                 ->assertJsonPath('orphaned_count', 'Scanning...');
+                 ->assertJsonPath('state', 'queued');
     }
 }

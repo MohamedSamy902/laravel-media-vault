@@ -96,11 +96,45 @@ class MediaVaultService implements MediaVaultContract
     }
 
     /**
-     * Deletes a file or a batch of files.
+     * Soft-deletes (moves to trash) a file or a batch of files.
      *
-     * Accepts an integer database record ID, a storage path string, or an array
-     * of either. Returns a single result array for scalar input or an array of
-     * result arrays for batch input.
+     * @param int|string|array<int, int|string> $idOrPath
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    #[\Override]
+    public function trash(int|string|array $idOrPath): array
+    {
+        return $this->mutateMany($idOrPath, fn (int|string $item) => $this->storageManager->trash($item));
+    }
+
+    /**
+     * Restores a soft-deleted file (or batch) from trash.
+     *
+     * @param int|string|array<int, int|string> $idOrPath
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    #[\Override]
+    public function restore(int|string|array $idOrPath): array
+    {
+        return $this->mutateMany($idOrPath, fn (int|string $item) => $this->storageManager->restore($item));
+    }
+
+    /**
+     * Permanently deletes a file or batch from database and storage.
+     *
+     * @param int|string|array<int, int|string> $idOrPath
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    #[\Override]
+    public function forceDelete(int|string|array $idOrPath): array
+    {
+        return $this->mutateMany($idOrPath, fn (int|string $item) => $this->storageManager->forceDelete($item));
+    }
+
+    /**
+     * Permanently deletes a file or a batch of files.
+     *
+     * Alias of forceDelete() for backward compatibility.
      *
      * @param int|string|array<int, int|string> $idOrPath
      * @return array<string, mixed>|array<int, array<string, mixed>>
@@ -108,15 +142,110 @@ class MediaVaultService implements MediaVaultContract
     #[\Override]
     public function delete(int|string|array $idOrPath): array
     {
+        return $this->forceDelete($idOrPath);
+    }
+
+    /**
+     * Mark upload record(s) as used. Optionally bind a polymorphic owner.
+     *
+     * @param int|string|array<int, int|string> $idOrPath
+     * @param object|null $owner
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    #[\Override]
+    public function markAsUsed(int|string|array $idOrPath, ?object $owner = null): array
+    {
+        return $this->mutateMany($idOrPath, function (int|string $item) use ($owner) {
+            $record = $this->findUploadRecord($item);
+            if (!$record) {
+                return ['status' => false, 'message' => "Upload [{$item}] was not found."];
+            }
+
+            $payload = ['is_used' => true];
+            if ($owner instanceof \Illuminate\Database\Eloquent\Model) {
+                $payload['model_type'] = $owner->getMorphClass();
+                $payload['model_id'] = $owner->getKey();
+            }
+
+            $record->forceFill($payload)->save();
+
+            return ['status' => true, 'message' => 'Marked as used.', 'id' => $record->id, 'path' => $record->path];
+        });
+    }
+
+    /**
+     * Mark upload record(s) as unused.
+     *
+     * @param int|string|array<int, int|string> $idOrPath
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    #[\Override]
+    public function markAsUnused(int|string|array $idOrPath, bool $clearOwnership = true): array
+    {
+        return $this->mutateMany($idOrPath, function (int|string $item) use ($clearOwnership) {
+            $record = $this->findUploadRecord($item);
+            if (!$record) {
+                return ['status' => false, 'message' => "Upload [{$item}] was not found."];
+            }
+
+            $payload = ['is_used' => false];
+            if ($clearOwnership) {
+                $payload['model_type'] = null;
+                $payload['model_id'] = null;
+            }
+
+            $record->forceFill($payload)->save();
+
+            return ['status' => true, 'message' => 'Marked as unused.', 'id' => $record->id, 'path' => $record->path];
+        });
+    }
+
+    /**
+     * Resolve a temporary URL for a stored path (disk temporaryUrl or signed local route).
+     */
+    public function temporaryUrl(
+        string $path,
+        \DateTimeInterface|\DateInterval|int $expiration = 60,
+        ?string $disk = null,
+    ): ?string {
+        return app(\MohamedSamy902\LaravelMediaVault\Support\TemporaryUrl::class)
+            ->for($path, $expiration, $disk);
+    }
+
+    /**
+     * @param int|string $idOrPath
+     */
+    private function findUploadRecord(int|string $idOrPath): ?\MohamedSamy902\LaravelMediaVault\Models\FileUpload
+    {
+        if (!config('media-vault.database.enabled', false)) {
+            return null;
+        }
+
+        $modelClass = config('media-vault.database.model', \MohamedSamy902\LaravelMediaVault\Models\FileUpload::class);
+
+        if (is_int($idOrPath) || ctype_digit((string) $idOrPath)) {
+            return $modelClass::query()->find((int) $idOrPath);
+        }
+
+        return $modelClass::query()->where('path', $idOrPath)->first();
+    }
+
+    /**
+     * @param int|string|array<int, int|string> $idOrPath
+     * @param callable(int|string): array<string, mixed> $callback
+     * @return array<string, mixed>|array<int, array<string, mixed>>
+     */
+    private function mutateMany(int|string|array $idOrPath, callable $callback): array
+    {
         if (!is_array($idOrPath)) {
-            return $this->storageManager->delete($idOrPath);
+            return $callback($idOrPath);
         }
 
         $results = [];
 
         foreach ($idOrPath as $item) {
             try {
-                $results[] = $this->storageManager->delete($item);
+                $results[] = $callback($item);
             } catch (\Exception $e) {
                 $results[] = ['status' => false, 'error' => $e->getMessage(), 'item' => $item];
             }
@@ -182,13 +311,11 @@ class MediaVaultService implements MediaVaultContract
         try {
             $file = $this->urlDownloader->download($url, $options);
 
-            $this->enforceQuota($file);
-
             $this->fileValidator->validate($file, $file->getMimeType() ?? '', 'file', $customRules);
 
             $this->virusScanner->scan((string) $file->getRealPath());
 
-            return $this->storageManager->store($file, $storagePath, $disk, $options);
+            return $this->storeWithinQuota($file, $storagePath, $disk, $options);
 
         } finally {
             $this->cleanupTempFile($file);
@@ -225,6 +352,7 @@ class MediaVaultService implements MediaVaultContract
             $totalChunks  = (int) $request->input('totalChunks');
             $originalName = (string) $request->input('originalName');
             $sessionId    = $request->input('sessionId');
+            $sessionToken = $request->input('sessionToken');
             
             $file = $request->file($fieldName);
             if (!$file instanceof UploadedFile || !$file->isValid()) {
@@ -256,17 +384,19 @@ class MediaVaultService implements MediaVaultContract
                     $options,
                 );
                 $sessionId = $session->session_id;
+                $sessionToken = $session->session_token;
             }
 
-            $progress = $resumable->uploadChunk((string) $sessionId, $chunkIndex, $file);
+            $progress = $resumable->uploadChunk((string) $sessionId, $chunkIndex, $file, is_string($sessionToken) ? $sessionToken : null);
             
             if (empty($progress['missing'])) {
-                return $resumable->completeSession((string) $sessionId, $options);
+                return $resumable->completeSession((string) $sessionId, $options, is_string($sessionToken) ? $sessionToken : null);
             }
             
             return [
                 'status'    => true,
                 'sessionId' => $sessionId,
+                'sessionToken' => $sessionToken,
                 'done'      => ($progress['received'] / $progress['total']) * 100,
                 'missing'   => $progress['missing']
             ];
@@ -284,13 +414,11 @@ class MediaVaultService implements MediaVaultContract
             throw new RuntimeException('The uploaded file is invalid or missing.');
         }
 
-        $this->enforceQuota($file);
-
         $this->fileValidator->validate($file, $file->getMimeType() ?? '', $fieldName, $customRules);
 
         $this->virusScanner->scan((string) $file->getRealPath());
 
-        return $this->storageManager->store($file, $storagePath, $disk, $options);
+        return $this->storeWithinQuota($file, $storagePath, $disk, $options);
     }
 
     /**
@@ -318,13 +446,11 @@ class MediaVaultService implements MediaVaultContract
             throw new RuntimeException('Invalid file: expected a valid UploadedFile instance.');
         }
 
-        $this->enforceQuota($source);
-
         $this->fileValidator->validate($source, $source->getMimeType() ?? '', 'file', $customRules);
 
         $this->virusScanner->scan((string) $source->getRealPath());
 
-        return $this->storageManager->store($source, $storagePath, $disk, $options);
+        return $this->storeWithinQuota($source, $storagePath, $disk, $options);
     }
 
     /**
@@ -354,10 +480,9 @@ class MediaVaultService implements MediaVaultContract
             }
 
             try {
-                $this->enforceQuota($file);
                 $this->fileValidator->validate($file, $file->getMimeType() ?? '', 'file', $customRules);
                 $this->virusScanner->scan((string) $file->getRealPath());
-                $results[] = $this->storageManager->store($file, $storagePath, $disk, $options);
+                $results[] = $this->storeWithinQuota($file, $storagePath, $disk, $options);
             } catch (\Exception $e) {
                 $results[] = [
                     'status'        => false,
@@ -378,14 +503,18 @@ class MediaVaultService implements MediaVaultContract
      * @param UploadedFile $file
      * @throws \MohamedSamy902\LaravelMediaVault\Exceptions\QuotaExceededException
      */
-    private function enforceQuota(UploadedFile $file): void
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function storeWithinQuota(UploadedFile $file, string $storagePath, string $disk, array $options): \MohamedSamy902\LaravelMediaVault\ValueObjects\UploadResult
     {
-        // ✅ Fixed: removed extra parentheses that caused null to be treated as true
+        $store = fn () => $this->storageManager->store($file, $storagePath, $disk, $options);
+
         if (!config('media-vault.quota.enabled', false) || !Auth::check()) {
-            return;
+            return $store();
         }
 
-        $this->quotaManager->check((int) Auth::id(), (int) $file->getSize());
+        return $this->quotaManager->runExclusive((int) Auth::id(), (int) $file->getSize(), $store);
     }
 
     /**

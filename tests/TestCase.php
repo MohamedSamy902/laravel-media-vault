@@ -15,7 +15,7 @@ use MohamedSamy902\LaravelMediaVault\Services\UrlDownloader;
 use MohamedSamy902\LaravelMediaVault\Contracts\QuotaManagerContract;
 
 /**
- * Base test case for the Advanced File Upload package.
+ * Base test case for the Laravel Media Vault package.
  *
  * Provides two factory methods for building a MediaVaultService:
  *
@@ -32,6 +32,13 @@ abstract class TestCase extends BaseTestCase
         return [LaravelMediaVaultServiceProvider::class];
     }
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Public-disk trash is relocated to the private local disk.
+        \Illuminate\Support\Facades\Storage::fake('local');
+    }
+
     protected function defineEnvironment($app): void
     {
         $app['config']->set('media-vault', require __DIR__ . '/../config/media-vault.php');
@@ -42,6 +49,9 @@ abstract class TestCase extends BaseTestCase
         $app['config']->set('media-vault.database.enabled', false);
         $app['config']->set('media-vault.quota.enabled', false);
         $app['config']->set('media-vault.security.rate_limit.enabled', false);
+        $app['config']->set('media-vault.security.strict_mime_validation', false);
+        $app['config']->set('media-vault.ui.require_auth', false);
+        $app['config']->set('media-vault.ui.enforce_ownership', false);
         
         $app['config']->set('app.key', 'base64:JbH1T8/s+cZqKqP7wW9/VbYt9E6mJtKqQ5yQ4oH0Ycw=');
     }
@@ -63,6 +73,7 @@ abstract class TestCase extends BaseTestCase
             storageManager: new StorageManager(
                 $this->app->make(\MohamedSamy902\LaravelMediaVault\Contracts\ImageProcessorContract::class),
                 $mimeResolver,
+                $this->app->make(\MohamedSamy902\LaravelMediaVault\Services\TrashManager::class),
             ),
             quotaManager: $this->app->make(QuotaManagerContract::class),
         );
