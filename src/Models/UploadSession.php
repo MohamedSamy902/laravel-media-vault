@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @property int         $id
  * @property string      $session_id      UUID used in client requests
+ * @property string|null $session_token_hash
+ * @property string|null $session_token   Plain token returned once at session start; not persisted
  * @property int|null    $user_id
  * @property string      $original_name
  * @property string      $disk
@@ -37,6 +39,7 @@ class UploadSession extends Model
 
     protected $fillable = [
         'session_id',
+        'session_token_hash',
         'user_id',
         'original_name',
         'disk',

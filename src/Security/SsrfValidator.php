@@ -49,6 +49,7 @@ final class SsrfValidator implements SsrfValidatorContract
         ['::1',          128], // Loopback
         ['::',           128], // Unspecified
         ['::ffff:0:0',   96],  // IPv4-mapped IPv6 (must not bypass IPv4 checks)
+        ['64:ff9b::',    96],  // NAT64 well-known prefix
         ['fc00::',       7],   // Unique local (ULA)
         ['fe80::',       10],  // Link-local
         ['ff00::',       8],   // Multicast
@@ -98,33 +99,73 @@ final class SsrfValidator implements SsrfValidatorContract
             return $host;
         }
 
-        $resolved = gethostbyname($host);
+        $ipv4Addresses = $this->resolveIpv4Addresses($host);
+        $ipv6Addresses = $this->resolveIpv6Addresses($host);
 
-        if ($resolved === $host) {
+        if ($ipv4Addresses === [] && $ipv6Addresses === []) {
             throw new SsrfException(
                 "Could not resolve hostname [{$host}] to an IP address."
             );
         }
 
-        $this->assertNotPrivateIpV4($resolved, $url);
+        foreach ($ipv4Addresses as $ipv4) {
+            $this->assertNotPrivateIpV4($ipv4, $url);
+        }
 
-        $records = [];
+        foreach ($ipv6Addresses as $ipv6) {
+            $this->assertNotPrivateIpV6($ipv6, $url);
+        }
+
+        return $ipv4Addresses[0] ?? $ipv6Addresses[0];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveIpv4Addresses(string $host): array
+    {
+        $addresses = [];
+
         try {
-            $result = dns_get_record($host, DNS_AAAA);
-            $records = $result ?: [];
+            $records = dns_get_record($host, DNS_A) ?: [];
+            foreach ($records as $record) {
+                if (!empty($record['ip']) && is_string($record['ip'])) {
+                    $addresses[] = $record['ip'];
+                }
+            }
+        } catch (\ErrorException $e) {
+            \Illuminate\Support\Facades\Log::debug("DNS A lookup failed for host [{$host}]: " . $e->getMessage());
+        }
+
+        if ($addresses === []) {
+            $resolved = gethostbyname($host);
+            if ($resolved !== $host) {
+                $addresses[] = $resolved;
+            }
+        }
+
+        return array_values(array_unique($addresses));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveIpv6Addresses(string $host): array
+    {
+        $addresses = [];
+
+        try {
+            $records = dns_get_record($host, DNS_AAAA) ?: [];
+            foreach ($records as $record) {
+                if (!empty($record['ipv6']) && is_string($record['ipv6'])) {
+                    $addresses[] = $record['ipv6'];
+                }
+            }
         } catch (\ErrorException $e) {
             \Illuminate\Support\Facades\Log::debug("DNS AAAA lookup failed for host [{$host}]: " . $e->getMessage());
         }
 
-        if (is_array($records)) {
-            foreach ($records as $record) {
-                if (!empty($record['ipv6'])) {
-                    $this->assertNotPrivateIpV6($record['ipv6'], $url);
-                }
-            }
-        }
-
-        return $resolved;
+        return array_values(array_unique($addresses));
     }
 
     private function assertNotPrivateIpV4(string $ip, string $url): void
@@ -140,7 +181,7 @@ final class SsrfValidator implements SsrfValidatorContract
 
     private function assertNotPrivateIpV6(string $ip, string $url): void
     {
-        $mappedV4 = $this->unwrapIpv4Mapped($ip);
+        $mappedV4 = $this->unwrapEmbeddedIpv4($ip);
         if ($mappedV4 !== null) {
             $this->assertNotPrivateIpV4($mappedV4, $url);
             return;
@@ -155,14 +196,20 @@ final class SsrfValidator implements SsrfValidatorContract
         }
     }
 
-    private function unwrapIpv4Mapped(string $ip): ?string
+    private function unwrapEmbeddedIpv4(string $ip): ?string
     {
         $bin = inet_pton($ip);
         if ($bin === false || strlen($bin) !== 16) {
             return null;
         }
 
-        if (substr($bin, 0, 10) !== str_repeat("\0", 10) || substr($bin, 10, 2) !== "\xff\xff") {
+        $mapped = substr($bin, 0, 10) === str_repeat("\0", 10) && substr($bin, 10, 2) === "\xff\xff";
+        $compatible = substr($bin, 0, 12) === str_repeat("\0", 12)
+            && substr($bin, 12, 4) !== "\0\0\0\0"
+            && substr($bin, 12, 4) !== "\0\0\0\1";
+        $nat64 = substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8);
+
+        if (!$mapped && !$compatible && !$nat64) {
             return null;
         }
 

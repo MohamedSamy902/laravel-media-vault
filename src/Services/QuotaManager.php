@@ -21,25 +21,7 @@ final class QuotaManager implements QuotaManagerContract
     public function check(int $userId, int $bytes): void
     {
         $this->withOwnerLock($userId, function () use ($userId, $bytes): void {
-            $info = $this->usage($userId);
-
-            $projected = $info->limit > 0 ? ($info->used + $bytes) / $info->limit : 0.0;
-            $threshold = (float) (config('media-vault.quota.warning_threshold') ?? 0.9);
-            if ($info->limit > 0 && $projected >= $threshold && ($info->used + $bytes) <= $info->limit) {
-                \MohamedSamy902\LaravelMediaVault\Events\QuotaWarning::dispatch(
-                    $userId,
-                    $info->used + $bytes,
-                    $info->limit,
-                    round($projected, 4),
-                );
-            }
-
-            if (($info->used + $bytes) > $info->limit) {
-                $maxMB = round($info->limit / (1024 * 1024), 2);
-                throw new QuotaExceededException(
-                    "Storage quota exceeded for user [{$userId}]. Maximum allowed: {$maxMB}MB."
-                );
-            }
+            $this->assertWithinLimit($userId, $bytes);
         });
     }
 
@@ -103,16 +85,57 @@ final class QuotaManager implements QuotaManagerContract
     }
 
     /**
+     * Hold the per-owner lock across the quota check and the store callback
+     * so a concurrent upload cannot pass the same remaining-space check.
+     *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    #[\Override]
+    public function runExclusive(int $userId, int $bytes, callable $callback): mixed
+    {
+        return $this->withOwnerLock($userId, function () use ($userId, $bytes, $callback) {
+            $this->assertWithinLimit($userId, $bytes);
+
+            return $callback();
+        });
+    }
+
+    private function assertWithinLimit(int $userId, int $bytes): void
+    {
+        $info = $this->usage($userId);
+
+        $projected = $info->limit > 0 ? ($info->used + $bytes) / $info->limit : 0.0;
+        $threshold = (float) (config('media-vault.quota.warning_threshold') ?? 0.9);
+        if ($info->limit > 0 && $projected >= $threshold && ($info->used + $bytes) <= $info->limit) {
+            \MohamedSamy902\LaravelMediaVault\Events\QuotaWarning::dispatch(
+                $userId,
+                $info->used + $bytes,
+                $info->limit,
+                round($projected, 4),
+            );
+        }
+
+        if (($info->used + $bytes) > $info->limit) {
+            $maxMB = round($info->limit / (1024 * 1024), 2);
+            throw new QuotaExceededException(
+                "Storage quota exceeded for user [{$userId}]. Maximum allowed: {$maxMB}MB."
+            );
+        }
+    }
+
+    /**
      * @template T
      * @param callable(): T $callback
      * @return T
      */
     private function withOwnerLock(int $userId, callable $callback): mixed
     {
-        $lock = Cache::lock("media-vault:quota:{$userId}", 15);
+        $lock = Cache::lock("media-vault:quota:{$userId}", 120);
 
         try {
-            $lock->block(10);
+            $lock->block(15);
             return $callback();
         } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
             throw new RuntimeException('Could not acquire quota lock. Please retry the upload.');

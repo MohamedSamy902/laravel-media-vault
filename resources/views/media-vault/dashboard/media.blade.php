@@ -342,6 +342,15 @@
 
 @push('scripts')
 <script>
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function initMediaEvents() {
         const checkboxes = document.querySelectorAll('.file-checkbox');
         const selectAll = document.getElementById('select-all');
@@ -405,7 +414,7 @@
                 'Content-Type': 'application/json',
                 'Accept': 'application/json' 
             },
-            body: JSON.stringify({ ids: ids })
+            body: JSON.stringify({ ids: ids, force: !!force })
         })
         .then(r => r.json())
         .then(data => {
@@ -422,7 +431,7 @@
             if (p.sample && p.sample.length > 0) {
                 sampleHtml = `<div style="margin-top:10px; font-size:12px; text-align:left; background:var(--bg-card); padding:10px; border-radius:4px; opacity:0.8; word-break: break-all;">
                     <strong>Sample files:</strong><br>
-                    ${p.sample.map(s => `• ${s}`).join('<br>')}
+                    ${p.sample.map(s => `• ${escapeHtml(String(s))}`).join('<br>')}
                     ${p.count > p.sample.length ? '<br>...and more' : ''}
                 </div>`;
             }

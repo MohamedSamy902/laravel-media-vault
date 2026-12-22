@@ -162,7 +162,7 @@ Contains standard Laravel validation strings mapped to file types (`image`, `vid
 |-----|------|---------|-------------|
 | `security.bulk_delete_warning_threshold`| int | `100` | Deletions exceeding this require an extra warning. |
 | `security.strict_mime_validation`| boolean | `true` | Validate file binary magic bytes against declared MIME type. |
-| `security.rate_limit.enabled`| boolean | `false` | Enable upload rate limiting. |
+| `security.rate_limit.enabled`| boolean | `true` | Enable upload rate limiting. |
 | `security.rate_limit.max_uploads`| int | `60` | Max uploads per time window. |
 | `security.rate_limit.per_minutes`| int | `1` | Time window in minutes. |
 | `security.virus_scan.enabled`| boolean | `false` | Enable ClamAV virus scanning. |
@@ -189,7 +189,10 @@ Contains standard Laravel validation strings mapped to file types (`image`, `vid
 |-----|------|---------|-------------|
 | `ui.route_prefix` | string | `'media-vault'`| Base URL for the Media Manager Dashboard. |
 | `ui.require_auth` | boolean | `true` | When true, appends the `auth` middleware to dashboard routes. |
+| `ui.enforce_ownership` | boolean | `true` | Mutating and listing dashboard actions stay scoped to the file owner. |
+| `ui.gate` | string\|null | `null` | Optional Gate ability required to open the dashboard. |
 | `ui.middleware` | array | `['web']` | Middleware stack for the dashboard (add `'auth'` or enable `require_auth`). |
+| `storage.trash_disk` | string\|null | `null` | Disk used for trashed bytes. Public local disks default to the private `local` disk. |
 
 ---
 
@@ -690,7 +693,7 @@ vendor/bin/phpunit
 vendor/bin/phpunit --testsuite=Benchmarks
 ```
 
-*(Current Test Count: 177 Passing/Skipped Tests).*
+*(Current Test Count: 214 Passing/Skipped Tests).*
 
 ---
 

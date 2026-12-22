@@ -53,8 +53,12 @@ final class UrlDownloader
         }
 
         $host = $parsed['host'] ?? '';
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            $host = substr($host, 1, -1);
+        }
         $port = $parsed['port'] ?? (strtolower($parsed['scheme'] ?? '') === 'https' ? 443 : 80);
-        $resolveConfig = ["{$host}:{$port}:{$resolvedIp}"];
+        $pinnedIp = str_contains($resolvedIp, ':') ? "[{$resolvedIp}]" : $resolvedIp;
+        $resolveConfig = ["{$host}:{$port}:{$pinnedIp}"];
 
         // Always stream to disk to prevent memory exhaustion (OOM) on large files
         return $this->streamToDisk($url, $options, $resolveConfig);

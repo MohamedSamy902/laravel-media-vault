@@ -66,6 +66,8 @@ class DatabaseFileRepository implements FileRepositoryContract
             $query->where('path', 'not like', '%/thumb\_%');
         }
 
+        $this->scopeToCurrentOwner($query);
+
         $paginator = $query->latest()->paginate($perPage);
 
         $paginator->getCollection()->transform(function (FileUpload $file) {
@@ -159,7 +161,9 @@ class DatabaseFileRepository implements FileRepositoryContract
     public function getOrphanedFiles(int $perPage = 20): LengthAwarePaginator
     {
         // Unused active records only — never mix with soft-deleted trash.
-        $paginator = FileUpload::query()->where('is_used', false)->paginate($perPage);
+        $orphanQuery = FileUpload::query()->where('is_used', false);
+        $this->scopeToCurrentOwner($orphanQuery);
+        $paginator = $orphanQuery->paginate($perPage);
 
         $paginator->getCollection()->transform(function (FileUpload $file) {
             return $this->toDto($file);
@@ -174,7 +178,9 @@ class DatabaseFileRepository implements FileRepositoryContract
      */
     public function getDuplicateFiles(): array
     {
-        $duplicates = FileUpload::query()
+        $duplicateQuery = FileUpload::query();
+        $this->scopeToCurrentOwner($duplicateQuery);
+        $duplicates = $duplicateQuery
             ->select('original_name', 'size')
             ->groupBy('original_name', 'size')
             ->havingRaw('COUNT(*) > 1')
@@ -182,10 +188,12 @@ class DatabaseFileRepository implements FileRepositoryContract
 
         $result = [];
         foreach ($duplicates as $duplicate) {
-            /** @var array<int, FileDto> $files */
-            $files = FileUpload::query()
+            $fileQuery = FileUpload::query()
                 ->where('original_name', $duplicate->original_name)
-                ->where('size', $duplicate->size)
+                ->where('size', $duplicate->size);
+            $this->scopeToCurrentOwner($fileQuery);
+            /** @var array<int, FileDto> $files */
+            $files = $fileQuery
                 ->get()
                 ->map(fn (FileUpload $f) => $this->toDto($f))
                 ->toArray();
@@ -203,6 +211,7 @@ class DatabaseFileRepository implements FileRepositoryContract
     public function getStats(array $filters = []): array
     {
         $query = FileUpload::query();
+        $this->scopeToCurrentOwner($query);
 
         if (!empty($filters['search'])) {
             $query->where('original_name', 'like', '%' . $filters['search'] . '%');
@@ -226,7 +235,7 @@ class DatabaseFileRepository implements FileRepositoryContract
             'total_size' => (clone $query)->sum('size'),
             'used_files' => (clone $query)->where('is_used', true)->count(),
             'unused_files' => (clone $query)->where('is_used', false)->count(),
-            'trashed_files' => FileUpload::onlyTrashed()->count(),
+            'trashed_files' => tap(FileUpload::onlyTrashed(), fn ($trashedQuery) => $this->scopeToCurrentOwner($trashedQuery))->count(),
             'images' => (clone $query)->whereIn('mime_type', ['image/jpeg', 'image/png', 'image/webp', 'image/gif'])->count(),
             'videos' => (clone $query)->whereIn('mime_type', ['video/mp4', 'video/quicktime'])->count(),
             'documents' => (clone $query)->whereIn('mime_type', ['application/pdf', 'application/msword'])->count(),
@@ -241,9 +250,7 @@ class DatabaseFileRepository implements FileRepositoryContract
         $logicalPath = TrashPath::normalize((string) $file->path);
         $physicalPath = TrashPath::physical($logicalPath, $trashed);
 
-        /** @var \Illuminate\Filesystem\FilesystemAdapter $storage */
-        $storage = Storage::disk($disk);
-        $exists = $storage->exists($physicalPath);
+        $exists = $this->trashManager->physicalExists($disk, $logicalPath, $trashed);
 
         $url = $exists
             ? MediaUrl::forMaybeTrashed($disk, $physicalPath, $trashed)
@@ -266,5 +273,27 @@ class DatabaseFileRepository implements FileRepositoryContract
             model_id: $file->model_id,
             owner_exists: (bool) $file->getAttribute('owner_exists'),
         );
+    }
+
+    /**
+     * When ownership is enforced, dashboard queries only see the current user's files
+     * and unowned (imported) records.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder<\MohamedSamy902\LaravelMediaVault\Models\FileUpload> $query
+     */
+    private function scopeToCurrentOwner($query): void
+    {
+        if (!config('media-vault.ui.enforce_ownership', true)) {
+            return;
+        }
+
+        $authId = \Illuminate\Support\Facades\Auth::id();
+        if ($authId === null) {
+            return;
+        }
+
+        $query->where(function ($ownerQuery) use ($authId) {
+            $ownerQuery->where('user_id', $authId)->orWhereNull('user_id');
+        });
     }
 }

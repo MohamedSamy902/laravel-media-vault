@@ -56,8 +56,11 @@ final class ResumableUploadService
 
         $ttlHours = (int) config('media-vault.chunked.session_ttl_hours', 24);
 
+        $sessionToken = Str::random(64);
+
         $session = UploadSession::create([
             'session_id'      => Str::uuid()->toString(),
+            'session_token_hash' => hash('sha256', $sessionToken),
             'user_id'         => Auth::id(),
             'original_name'   => $originalName,
             'disk'            => $disk,
@@ -69,6 +72,8 @@ final class ResumableUploadService
             'status'          => 'pending',
             'expires_at'      => now()->addHours($ttlHours),
         ]);
+
+        $session->session_token = $sessionToken;
 
         Log::info("Resumable upload session started [{$session->session_id}] — {$totalChunks} chunks expected.");
 
@@ -88,14 +93,14 @@ final class ResumableUploadService
      * @return array{received: int, total: int, missing: list<int>}
      * @throws RuntimeException When the session is not found, expired, or complete
      */
-    public function uploadChunk(string $sessionId, int $chunkIndex, UploadedFile $chunk): array
+    public function uploadChunk(string $sessionId, int $chunkIndex, UploadedFile $chunk, ?string $sessionToken = null): array
     {
         $lock = \Illuminate\Support\Facades\Cache::lock("upload_session_{$sessionId}", 10);
         
         try {
             $lock->block(5);
             
-            $session = $this->findActiveSession($sessionId, false);
+            $session = $this->findActiveSession($sessionId, false, $sessionToken);
 
             if ($chunkIndex < 0 || $chunkIndex >= $session->total_chunks) {
                 throw new RuntimeException(
@@ -156,15 +161,15 @@ final class ResumableUploadService
      * @return UploadResult
      * @throws RuntimeException When chunks are missing or assembly fails
      */
-    public function completeSession(string $sessionId, array $options = []): UploadResult
+    public function completeSession(string $sessionId, array $options = [], ?string $sessionToken = null): UploadResult
     {
         $lock = \Illuminate\Support\Facades\Cache::lock("upload_session_{$sessionId}_complete", 30);
 
         try {
             $lock->block(10);
 
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($sessionId, $options) {
-                $session = $this->findActiveSession($sessionId, true);
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($sessionId, $options, $sessionToken) {
+                $session = $this->findActiveSession($sessionId, true, $sessionToken);
 
                 if (in_array($session->status, ['assembling', 'complete'], true)) {
                     throw new RuntimeException("Upload session [{$sessionId}] is already being completed.");
@@ -220,16 +225,16 @@ final class ResumableUploadService
 
             $this->virusScanner->scan((string) $uploadedFile->getRealPath());
 
-                    if (config('media-vault.quota.enabled') && Auth::check()) {
-                        $this->quotaManager->check((int) Auth::id(), (int) $uploadedFile->getSize());
-                    }
-
-                    $result = $this->storageManager->store(
+                    $store = fn () => $this->storageManager->store(
                         $uploadedFile,
                         trim($session->folder, '/'),
                         $session->disk,
                         $options,
                     );
+
+                    $result = (config('media-vault.quota.enabled') && Auth::check())
+                        ? $this->quotaManager->runExclusive((int) Auth::id(), (int) $uploadedFile->getSize(), $store)
+                        : $store();
 
                     $session->status         = 'complete';
                     $session->assembled_path = $result->path;
@@ -271,9 +276,9 @@ final class ResumableUploadService
      * @return array{session_id: string, status: string, original_name: string, total_size: int, total_chunks: int, received_count: int, received_chunks: list<int>, missing_chunks: list<int>, expires_at: string|null}
      * @throws RuntimeException When the session is not found or has expired
      */
-    public function getSession(string $sessionId): array
+    public function getSession(string $sessionId, ?string $sessionToken = null): array
     {
-        $session = $this->findActiveSession($sessionId);
+        $session = $this->findActiveSession($sessionId, false, $sessionToken);
 
         $receivedChunks = [];
         foreach ($session->received_chunks ?? [] as $index => $received) {
@@ -442,7 +447,7 @@ final class ResumableUploadService
      * @return UploadSession
      * @throws RuntimeException When the session is not found, expired, or already complete
      */
-    private function findActiveSession(string $sessionId, bool $lock = false): UploadSession
+    private function findActiveSession(string $sessionId, bool $lock = false, ?string $sessionToken = null): UploadSession
     {
         $this->ensureDatabaseEnabled();
         $query = UploadSession::where('session_id', $sessionId);
@@ -459,6 +464,13 @@ final class ResumableUploadService
 
         if ($session->user_id !== null && (string) $session->user_id !== (string) Auth::id()) {
             throw new RuntimeException("Unauthorized access to upload session [{$sessionId}].");
+        }
+
+        if (is_string($session->session_token_hash) && $session->session_token_hash !== '') {
+            $provided = is_string($sessionToken) ? $sessionToken : '';
+            if ($provided === '' || !hash_equals($session->session_token_hash, hash('sha256', $provided))) {
+                throw new RuntimeException("Unauthorized access to upload session [{$sessionId}].");
+            }
         }
 
         if (!$session->isValid()) {

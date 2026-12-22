@@ -32,6 +32,13 @@ abstract class TestCase extends BaseTestCase
         return [LaravelMediaVaultServiceProvider::class];
     }
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Public-disk trash is relocated to the private local disk.
+        \Illuminate\Support\Facades\Storage::fake('local');
+    }
+
     protected function defineEnvironment($app): void
     {
         $app['config']->set('media-vault', require __DIR__ . '/../config/media-vault.php');

@@ -89,4 +89,52 @@ final class TrashPath
     {
         return ltrim(str_replace('\\', '/', $path), '/');
     }
+
+    /**
+     * True when the path stays inside the configured upload root and has no traversal segments.
+     */
+    public static function isInsideVault(string $path): bool
+    {
+        if (str_contains($path, "\0")) {
+            return false;
+        }
+
+        $normalized = self::normalize($path);
+        if ($normalized === '' || preg_match('#(^|/)\.\.(/|$)#', $normalized) === 1) {
+            return false;
+        }
+
+        $base = self::storageBase();
+        if ($base === '') {
+            return true;
+        }
+
+        return $normalized === $base || str_starts_with($normalized, $base . '/');
+    }
+
+    /**
+     * Disk that holds trashed bytes.
+     *
+     * Local disks served with public visibility are relocated to the private
+     * `local` disk so a soft-deleted object is no longer reachable at a
+     * predictable public URL. Set storage.trash_disk to override.
+     */
+    public static function trashDisk(string $sourceDisk): string
+    {
+        $configured = config('media-vault.storage.trash_disk');
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+
+        $driver = config("filesystems.disks.{$sourceDisk}.driver");
+        $visibility = config("filesystems.disks.{$sourceDisk}.visibility");
+        $localPublic = ($driver === 'local' || $driver === null)
+            && ($sourceDisk === 'public' || $visibility === 'public');
+
+        if ($localPublic && $sourceDisk !== 'local') {
+            return 'local';
+        }
+
+        return $sourceDisk;
+    }
 }

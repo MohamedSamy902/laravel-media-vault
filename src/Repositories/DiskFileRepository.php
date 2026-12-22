@@ -118,6 +118,10 @@ class DiskFileRepository implements FileRepositoryContract
         $logical = TrashPath::isTrashed($path) ? TrashPath::fromTrash($path) : TrashPath::normalize($path);
         $disk = $this->getDisk();
 
+        if (!TrashPath::isInsideVault($logical)) {
+            return false;
+        }
+
         if ($force) {
             if (!$this->trashManager->existsAnywhere($diskName, $logical) && !$disk->exists($path)) {
                 return false;
@@ -130,11 +134,11 @@ class DiskFileRepository implements FileRepositoryContract
         }
 
         // Soft delete — move active file into structured .trash/ path.
-        if (!$disk->exists($logical) && !$disk->exists(TrashPath::toTrash($logical))) {
+        if (!$disk->exists($logical) && !$this->trashManager->existsAnywhere($diskName, $logical)) {
             return false;
         }
 
-        if ($disk->exists(TrashPath::toTrash($logical)) && !$disk->exists($logical)) {
+        if (!$disk->exists($logical) && $this->trashManager->physicalExists($diskName, $logical, true)) {
             return true; // already trashed
         }
 
@@ -150,6 +154,10 @@ class DiskFileRepository implements FileRepositoryContract
     {
         $diskName = (string) config('media-vault.storage.disk', 'public');
         $logical = TrashPath::isTrashed($path) ? TrashPath::fromTrash($path) : TrashPath::normalize($path);
+
+        if (!TrashPath::isInsideVault($logical)) {
+            return false;
+        }
 
         $restored = $this->trashManager->restoreFromTrash($diskName, $logical);
         if ($restored) {
@@ -309,7 +317,8 @@ class DiskFileRepository implements FileRepositoryContract
         $logical = $logicalPath ?? ($trashed ? TrashPath::fromTrash($path) : TrashPath::normalize($path));
         $physical = TrashPath::physical($logical, $trashed);
 
-        if (!$disk->exists($physical)) {
+        $diskName = (string) config('media-vault.storage.disk', 'public');
+        if (!$this->trashManager->physicalExists($diskName, $logical, $trashed)) {
             return new FileDto(
                 path: $logical,
                 name: basename($logical),
@@ -325,12 +334,18 @@ class DiskFileRepository implements FileRepositoryContract
             );
         }
 
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $statDisk */
+        $statDisk = $trashed ? Storage::disk(TrashPath::trashDisk($diskName)) : $disk;
+        if ($trashed && !$statDisk->exists($physical)) {
+            $statDisk = $disk;
+        }
+
         return new FileDto(
             path: $logical,
             name: basename($logical),
-            mimeType: $disk->mimeType($physical) ?: 'application/octet-stream',
-            size: $disk->size($physical),
-            lastModified: date('c', $disk->lastModified($physical)),
+            mimeType: $statDisk->mimeType($physical) ?: 'application/octet-stream',
+            size: $statDisk->size($physical),
+            lastModified: date('c', $statDisk->lastModified($physical)),
             isUsed: $isUsed,
             url: MediaUrl::forMaybeTrashed((string) config('media-vault.storage.disk', 'public'), $physical, $trashed),
             disk: config('media-vault.storage.disk', 'public'),
@@ -350,8 +365,14 @@ class DiskFileRepository implements FileRepositoryContract
         $key = "media-vault:disk-listing:{$diskName}:" . md5($base);
 
         /** @var list<string> $files */
-        $files = Cache::remember($key, 60, function () {
-            return $this->getDisk()->allFiles($this->getBasePath());
+        $files = Cache::remember($key, 60, function () use ($diskName, $base) {
+            $listing = $this->getDisk()->allFiles($base);
+            $trashDisk = TrashPath::trashDisk($diskName);
+            if ($trashDisk !== $diskName) {
+                $listing = array_merge($listing, Storage::disk($trashDisk)->allFiles($base));
+            }
+
+            return array_values(array_unique($listing));
         });
 
         return $files;

@@ -7,6 +7,7 @@ namespace MohamedSamy902\LaravelMediaVault\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Storage;
+use MohamedSamy902\LaravelMediaVault\Support\TrashPath;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TemporaryUrlController extends Controller
@@ -24,7 +25,7 @@ class TemporaryUrlController extends Controller
             's3',
         ]));
 
-        if ($path === false || $path === '' || str_contains($path, '..')) {
+        if ($path === false || $path === '' || !TrashPath::isInsideVault($path) || TrashPath::isTrashed($path)) {
             abort(404);
         }
 

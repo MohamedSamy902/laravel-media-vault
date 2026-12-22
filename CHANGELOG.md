@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v2.0.0] - 2026-12-23
+
+Security release. Dashboard authentication, ownership, SSRF, upload content, trash confidentiality, and resumable-session binding are enforced by default.
 
 ### Added
 - Unified trash / restore / hard-delete lifecycle with structured `.trash/` paths.
@@ -26,6 +28,19 @@ All notable changes to this project will be documented in this file.
 - Dev constraints widened (`orchestra/testbench: >=8.0`, PHPUnit 10–12) for forward-compatible tooling.
 - Quota checks serialize per-owner via cache lock to reduce TOCTOU races on concurrent uploads.
 - Dashboard controller delegates ownership checks to `FileAuthorization`; file-type helpers centralized in `FileCategories`.
+- Dashboard routes require authentication unless `ui.require_auth` is explicitly disabled.
+- Soft-deleted files on a public local disk are moved to the private `local` disk.
+- Browser-executable uploads (`html`, `js`, and matching MIME types) are rejected.
+- Resumable upload sessions are bound to a one-time client token.
+- SSRF checks cover every resolved A/AAAA record, IPv4-mapped IPv6, NAT64, and IPv4-compatible addresses.
+- Bulk-deletion tokens are bound to soft-delete versus permanent delete, and execution re-checks ownership.
+- `QuotaManagerContract::runExclusive()` holds the per-owner lock across the quota check and the store.
+
+### Upgrade notes
+- Run the new `upload_sessions.session_token_hash` migration.
+- Chunked clients must send the `sessionToken` returned when the session starts.
+- Set `ui.gate` or admin middleware before exposing the dashboard in a multi-user app.
+- Custom `QuotaManagerContract` implementations must add `runExclusive()`.
 
 ## [v1.1.2] - 2026-09-07
 

@@ -24,6 +24,7 @@ return new class extends Migration
         Schema::create('upload_sessions', function (Blueprint $table) {
             $table->id();
             $table->uuid('session_id')->unique()->index();
+            $table->string('session_token_hash', 64)->nullable();
             $table->unsignedBigInteger('user_id')->nullable()->index();
             $table->string('original_name');
             $table->string('disk');

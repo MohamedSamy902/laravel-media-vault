@@ -213,6 +213,8 @@ class LaravelMediaVaultServiceProvider extends ServiceProvider
                 database_path("migrations/{$timestamp}_01_create_file_uploads_table.php"),
             __DIR__ . '/../database/migrations/create_upload_sessions_table.php' =>
                 database_path("migrations/{$timestamp}_02_create_upload_sessions_table.php"),
+            __DIR__ . '/../database/migrations/add_session_token_to_upload_sessions_table.php' =>
+                database_path("migrations/{$timestamp}_03_add_session_token_to_upload_sessions_table.php"),
         ], 'media-vault-migrations');
     }
 }

@@ -149,6 +149,13 @@ class MediaManagerController extends Controller
 
         $query = UploadSession::latest();
 
+        if (config('media-vault.ui.enforce_ownership', true) && \Illuminate\Support\Facades\Auth::id() !== null) {
+            $authId = \Illuminate\Support\Facades\Auth::id();
+            $query->where(function ($ownerQuery) use ($authId) {
+                $ownerQuery->where('user_id', $authId)->orWhereNull('user_id');
+            });
+        }
+
         if ($status !== 'all') {
             $query->where('status', $status);
         }
@@ -204,7 +211,7 @@ class MediaManagerController extends Controller
                 && !$this->authorization->isUnauthorizedToModify($path)
         ));
 
-        $preview = $guard->preview($paths, 'dashboard');
+        $preview = $guard->preview($paths, 'dashboard', $request->boolean('force'));
 
         return response()->json([
             'status' => true,
@@ -342,10 +349,10 @@ class MediaManagerController extends Controller
         }
     }
 
-    public function sessionStatus(string $sessionId, ResumableUploadService $resumableService): JsonResponse
+    public function sessionStatus(Request $request, string $sessionId, ResumableUploadService $resumableService): JsonResponse
     {
         try {
-            $statusData = $resumableService->getSession($sessionId);
+            $statusData = $resumableService->getSession($sessionId, $request->query('sessionToken'));
 
             return response()->json(array_merge(['status' => true], $statusData));
         } catch (\Exception $e) {

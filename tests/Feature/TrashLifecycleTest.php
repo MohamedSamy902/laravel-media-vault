@@ -44,6 +44,7 @@ class TrashLifecycleTest extends TestCase
     public function test_soft_delete_hides_file_from_library_and_shows_in_trash(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $repo = $this->app->make(FileRepositoryContract::class);
@@ -64,6 +65,7 @@ class TrashLifecycleTest extends TestCase
     public function test_soft_delete_moves_physical_file_to_trash_path(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $repo = $this->app->make(FileRepositoryContract::class);
@@ -71,7 +73,8 @@ class TrashLifecycleTest extends TestCase
         $repo->delete($upload->path, false);
 
         Storage::disk('public')->assertMissing($upload->path);
-        Storage::disk('public')->assertExists(TrashPath::toTrash($upload->path));
+        Storage::disk('public')->assertMissing(TrashPath::toTrash($upload->path));
+        Storage::disk('local')->assertExists(TrashPath::toTrash($upload->path));
 
         $this->assertSoftDeleted('file_uploads', ['id' => $upload->id, 'path' => $upload->path]);
     }
@@ -79,6 +82,7 @@ class TrashLifecycleTest extends TestCase
     public function test_restore_returns_db_record_and_physical_file(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $repo = $this->app->make(FileRepositoryContract::class);
@@ -88,7 +92,7 @@ class TrashLifecycleTest extends TestCase
 
         $this->assertDatabaseHas('file_uploads', ['id' => $upload->id, 'deleted_at' => null]);
         Storage::disk('public')->assertExists($upload->path);
-        Storage::disk('public')->assertMissing(TrashPath::toTrash($upload->path));
+        Storage::disk('local')->assertMissing(TrashPath::toTrash($upload->path));
 
         $library = $repo->getFilteredFiles(['filter' => 'all'], 50);
         $this->assertContains($upload->path, collect($library->items())->pluck('path')->all());
@@ -97,6 +101,7 @@ class TrashLifecycleTest extends TestCase
     public function test_hard_delete_removes_db_and_disk_permanently(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $repo = $this->app->make(FileRepositoryContract::class);
@@ -106,18 +111,20 @@ class TrashLifecycleTest extends TestCase
 
         $this->assertDatabaseMissing('file_uploads', ['id' => $upload->id]);
         Storage::disk('public')->assertMissing($upload->path);
-        Storage::disk('public')->assertMissing(TrashPath::toTrash($upload->path));
+        Storage::disk('local')->assertMissing(TrashPath::toTrash($upload->path));
     }
 
     public function test_facade_trash_restore_force_delete_parity(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
 
         $trashResult = MediaVault::trash($upload->path);
         $this->assertTrue($trashResult['status']);
-        Storage::disk('public')->assertExists(TrashPath::toTrash($upload->path));
+        Storage::disk('public')->assertMissing(TrashPath::toTrash($upload->path));
+        Storage::disk('local')->assertExists(TrashPath::toTrash($upload->path));
         $this->assertSoftDeleted('file_uploads', ['id' => $upload->id]);
 
         $restoreResult = MediaVault::restore($upload->path);
@@ -133,6 +140,7 @@ class TrashLifecycleTest extends TestCase
     public function test_orphaned_scan_skips_trashed_physical_files(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $repo = $this->app->make(FileRepositoryContract::class);
@@ -151,6 +159,7 @@ class TrashLifecycleTest extends TestCase
     public function test_dashboard_soft_delete_and_restore_endpoints(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $upload = $this->storeSampleFile();
         $encoded = base64_encode($upload->path);

@@ -311,13 +311,11 @@ class MediaVaultService implements MediaVaultContract
         try {
             $file = $this->urlDownloader->download($url, $options);
 
-            $this->enforceQuota($file);
-
             $this->fileValidator->validate($file, $file->getMimeType() ?? '', 'file', $customRules);
 
             $this->virusScanner->scan((string) $file->getRealPath());
 
-            return $this->storageManager->store($file, $storagePath, $disk, $options);
+            return $this->storeWithinQuota($file, $storagePath, $disk, $options);
 
         } finally {
             $this->cleanupTempFile($file);
@@ -354,6 +352,7 @@ class MediaVaultService implements MediaVaultContract
             $totalChunks  = (int) $request->input('totalChunks');
             $originalName = (string) $request->input('originalName');
             $sessionId    = $request->input('sessionId');
+            $sessionToken = $request->input('sessionToken');
             
             $file = $request->file($fieldName);
             if (!$file instanceof UploadedFile || !$file->isValid()) {
@@ -385,17 +384,19 @@ class MediaVaultService implements MediaVaultContract
                     $options,
                 );
                 $sessionId = $session->session_id;
+                $sessionToken = $session->session_token;
             }
 
-            $progress = $resumable->uploadChunk((string) $sessionId, $chunkIndex, $file);
+            $progress = $resumable->uploadChunk((string) $sessionId, $chunkIndex, $file, is_string($sessionToken) ? $sessionToken : null);
             
             if (empty($progress['missing'])) {
-                return $resumable->completeSession((string) $sessionId, $options);
+                return $resumable->completeSession((string) $sessionId, $options, is_string($sessionToken) ? $sessionToken : null);
             }
             
             return [
                 'status'    => true,
                 'sessionId' => $sessionId,
+                'sessionToken' => $sessionToken,
                 'done'      => ($progress['received'] / $progress['total']) * 100,
                 'missing'   => $progress['missing']
             ];
@@ -413,13 +414,11 @@ class MediaVaultService implements MediaVaultContract
             throw new RuntimeException('The uploaded file is invalid or missing.');
         }
 
-        $this->enforceQuota($file);
-
         $this->fileValidator->validate($file, $file->getMimeType() ?? '', $fieldName, $customRules);
 
         $this->virusScanner->scan((string) $file->getRealPath());
 
-        return $this->storageManager->store($file, $storagePath, $disk, $options);
+        return $this->storeWithinQuota($file, $storagePath, $disk, $options);
     }
 
     /**
@@ -447,13 +446,11 @@ class MediaVaultService implements MediaVaultContract
             throw new RuntimeException('Invalid file: expected a valid UploadedFile instance.');
         }
 
-        $this->enforceQuota($source);
-
         $this->fileValidator->validate($source, $source->getMimeType() ?? '', 'file', $customRules);
 
         $this->virusScanner->scan((string) $source->getRealPath());
 
-        return $this->storageManager->store($source, $storagePath, $disk, $options);
+        return $this->storeWithinQuota($source, $storagePath, $disk, $options);
     }
 
     /**
@@ -483,10 +480,9 @@ class MediaVaultService implements MediaVaultContract
             }
 
             try {
-                $this->enforceQuota($file);
                 $this->fileValidator->validate($file, $file->getMimeType() ?? '', 'file', $customRules);
                 $this->virusScanner->scan((string) $file->getRealPath());
-                $results[] = $this->storageManager->store($file, $storagePath, $disk, $options);
+                $results[] = $this->storeWithinQuota($file, $storagePath, $disk, $options);
             } catch (\Exception $e) {
                 $results[] = [
                     'status'        => false,
@@ -507,14 +503,18 @@ class MediaVaultService implements MediaVaultContract
      * @param UploadedFile $file
      * @throws \MohamedSamy902\LaravelMediaVault\Exceptions\QuotaExceededException
      */
-    private function enforceQuota(UploadedFile $file): void
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function storeWithinQuota(UploadedFile $file, string $storagePath, string $disk, array $options): \MohamedSamy902\LaravelMediaVault\ValueObjects\UploadResult
     {
-        // ✅ Fixed: removed extra parentheses that caused null to be treated as true
+        $store = fn () => $this->storageManager->store($file, $storagePath, $disk, $options);
+
         if (!config('media-vault.quota.enabled', false) || !Auth::check()) {
-            return;
+            return $store();
         }
 
-        $this->quotaManager->check((int) Auth::id(), (int) $file->getSize());
+        return $this->quotaManager->runExclusive((int) Auth::id(), (int) $file->getSize(), $store);
     }
 
     /**

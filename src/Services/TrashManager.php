@@ -10,6 +10,9 @@ use MohamedSamy902\LaravelMediaVault\Support\TrashPath;
 
 /**
  * Moves files and thumbnails between active storage and .trash/.
+ *
+ * When the source disk is a publicly served local disk, trashed bytes are
+ * stored on the private trash disk so the previous public URL cannot fetch them.
  */
 final class TrashManager
 {
@@ -20,13 +23,14 @@ final class TrashManager
      */
     public function moveToTrash(string $disk, string $logicalPath, ?array $thumbnailPaths = null): bool
     {
-        $moved = $this->movePath($disk, $logicalPath, TrashPath::toTrash($logicalPath));
+        $trashDisk = TrashPath::trashDisk($disk);
+        $moved = $this->moveBetween($disk, $logicalPath, $trashDisk, TrashPath::toTrash($logicalPath));
 
         foreach ($this->resolveThumbnailPaths($logicalPath, $thumbnailPaths) as $thumbPath) {
             if (TrashPath::isTrashed($thumbPath)) {
                 continue;
             }
-            $this->movePath($disk, $thumbPath, TrashPath::toTrash($thumbPath));
+            $this->moveBetween($disk, $thumbPath, $trashDisk, TrashPath::toTrash($thumbPath));
         }
 
         return $moved;
@@ -40,30 +44,10 @@ final class TrashManager
     public function restoreFromTrash(string $disk, string $logicalPath, ?array $thumbnailPaths = null): bool
     {
         $logicalPath = TrashPath::normalize($logicalPath);
-        $trashPath = TrashPath::toTrash($logicalPath);
-
-        /** @var \Illuminate\Filesystem\FilesystemAdapter $storage */
-        $storage = Storage::disk($disk);
-
-        // Backward compatibility with the previous flat trash layout: uploads/.trash/{basename}
-        if (!$storage->exists($trashPath)) {
-            $legacyTrashPath = TrashPath::storageBase() . '/.trash/' . basename($logicalPath);
-            if ($legacyTrashPath !== $trashPath && $storage->exists($legacyTrashPath)) {
-                $trashPath = $legacyTrashPath;
-            }
-        }
-
-        $restored = $this->movePath($disk, $trashPath, $logicalPath);
+        $restored = $this->restoreOne($disk, $logicalPath);
 
         foreach ($this->resolveThumbnailPaths($logicalPath, $thumbnailPaths) as $thumbPath) {
-            $thumbTrash = TrashPath::toTrash($thumbPath);
-            if (!$storage->exists($thumbTrash)) {
-                $legacyThumbTrash = TrashPath::storageBase() . '/.trash/' . basename($thumbPath);
-                if ($legacyThumbTrash !== $thumbTrash && $storage->exists($legacyThumbTrash)) {
-                    $thumbTrash = $legacyThumbTrash;
-                }
-            }
-            $this->movePath($disk, $thumbTrash, $thumbPath);
+            $this->restoreOne($disk, $thumbPath);
         }
 
         return $restored;
@@ -82,32 +66,49 @@ final class TrashManager
             TrashPath::fromTrash($logicalPath),
         ]);
 
+        $trashDisk = TrashPath::trashDisk($disk);
+
         foreach ($candidates as $path) {
             $this->deleteIfExists($disk, $path);
+            if ($trashDisk !== $disk) {
+                $this->deleteIfExists($trashDisk, $path);
+            }
         }
 
         foreach ($this->resolveThumbnailPaths($logicalPath, $thumbnailPaths) as $thumbPath) {
             $this->deleteIfExists($disk, $thumbPath);
             $this->deleteIfExists($disk, TrashPath::toTrash($thumbPath));
+            if ($trashDisk !== $disk) {
+                $this->deleteIfExists($trashDisk, $thumbPath);
+                $this->deleteIfExists($trashDisk, TrashPath::toTrash($thumbPath));
+            }
         }
     }
 
     public function existsAnywhere(string $disk, string $logicalPath): bool
     {
-        /** @var \Illuminate\Filesystem\FilesystemAdapter $storage */
-        $storage = Storage::disk($disk);
+        $logical = TrashPath::normalize($logicalPath);
+        $trash = TrashPath::toTrash($logical);
+        $trashDisk = TrashPath::trashDisk($disk);
 
-        return $storage->exists(TrashPath::normalize($logicalPath))
-            || $storage->exists(TrashPath::toTrash($logicalPath))
-            || $storage->exists(TrashPath::fromTrash($logicalPath));
+        return Storage::disk($disk)->exists($logical)
+            || Storage::disk($disk)->exists($trash)
+            || Storage::disk($disk)->exists(TrashPath::fromTrash($logical))
+            || ($trashDisk !== $disk && Storage::disk($trashDisk)->exists($trash));
     }
 
     public function physicalExists(string $disk, string $logicalPath, bool $trashed): bool
     {
-        /** @var \Illuminate\Filesystem\FilesystemAdapter $storage */
-        $storage = Storage::disk($disk);
+        $physical = TrashPath::physical($logicalPath, $trashed);
 
-        return $storage->exists(TrashPath::physical($logicalPath, $trashed));
+        if (!$trashed) {
+            return Storage::disk($disk)->exists($physical);
+        }
+
+        $trashDisk = TrashPath::trashDisk($disk);
+
+        return Storage::disk($trashDisk)->exists($physical)
+            || Storage::disk($disk)->exists($physical);
     }
 
     /**
@@ -120,7 +121,7 @@ final class TrashManager
 
         if (is_array($thumbnailPaths)) {
             foreach ($thumbnailPaths as $thumbPath) {
-                if (is_string($thumbPath) && $thumbPath !== '') {
+                if ($thumbPath !== '') {
                     $paths[] = TrashPath::normalize(
                         TrashPath::isTrashed($thumbPath) ? TrashPath::fromTrash($thumbPath) : $thumbPath
                     );
@@ -128,12 +129,84 @@ final class TrashManager
             }
         }
 
-        // Fallback to configured thumbnail naming convention.
         foreach (\MohamedSamy902\LaravelMediaVault\Support\ThumbnailPath::allFor($logicalPath) as $thumbPath) {
             $paths[] = TrashPath::normalize($thumbPath);
         }
 
         return array_values(array_unique($paths));
+    }
+
+    private function restoreOne(string $disk, string $logicalPath): bool
+    {
+        $logicalPath = TrashPath::normalize($logicalPath);
+        $trashPath = TrashPath::toTrash($logicalPath);
+        $trashDisk = TrashPath::trashDisk($disk);
+
+        if (Storage::disk($trashDisk)->exists($trashPath)) {
+            return $this->moveBetween($trashDisk, $trashPath, $disk, $logicalPath);
+        }
+
+        // Legacy copies that still live on the original disk.
+        if (Storage::disk($disk)->exists($trashPath)) {
+            return $this->moveBetween($disk, $trashPath, $disk, $logicalPath);
+        }
+
+        $legacyTrashPath = TrashPath::storageBase() . '/.trash/' . basename($logicalPath);
+        if ($legacyTrashPath !== $trashPath && Storage::disk($disk)->exists($legacyTrashPath)) {
+            return $this->moveBetween($disk, $legacyTrashPath, $disk, $logicalPath);
+        }
+
+        if ($trashDisk !== $disk && Storage::disk($trashDisk)->exists($legacyTrashPath)) {
+            return $this->moveBetween($trashDisk, $legacyTrashPath, $disk, $logicalPath);
+        }
+
+        return false;
+    }
+
+    private function moveBetween(string $fromDisk, string $from, string $toDisk, string $to): bool
+    {
+        $from = TrashPath::normalize($from);
+        $to = TrashPath::normalize($to);
+
+        if ($fromDisk === $toDisk) {
+            return $this->movePath($fromDisk, $from, $to);
+        }
+
+        $source = Storage::disk($fromDisk);
+        $target = Storage::disk($toDisk);
+
+        if (!$source->exists($from)) {
+            return false;
+        }
+
+        $targetDir = dirname($to);
+        if ($targetDir !== '.' && !$target->exists($targetDir)) {
+            $target->makeDirectory($targetDir);
+        }
+
+        if ($target->exists($to)) {
+            $target->delete($to);
+        }
+
+        try {
+            $stream = $source->readStream($from);
+            if (!is_resource($stream)) {
+                return false;
+            }
+
+            $written = $target->writeStream($to, $stream);
+            fclose($stream);
+
+            if ($written === false) {
+                return false;
+            }
+
+            return (bool) $source->delete($from);
+        } catch (\Throwable $e) {
+            Log::error("TrashManager failed to move [{$fromDisk}:{$from}] → [{$toDisk}:{$to}]: " . $e->getMessage());
+
+            return false;
+        }
     }
 
     private function movePath(string $disk, string $from, string $to): bool
@@ -157,7 +230,6 @@ final class TrashManager
             $storage->makeDirectory($targetDir);
         }
 
-        // Overwrite destination if a stale trash/active copy exists.
         if ($storage->exists($to)) {
             $storage->delete($to);
         }

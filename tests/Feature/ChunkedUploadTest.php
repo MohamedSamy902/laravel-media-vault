@@ -62,6 +62,8 @@ class ChunkedUploadTest extends TestCase
         $this->assertTrue($response1['status']);
         $this->assertArrayHasKey('sessionId', $response1);
         $sessionId = $response1['sessionId'];
+        $sessionToken = $response1['sessionToken'] ?? null;
+        $this->assertNotEmpty($sessionToken);
 
         // Upload chunk 2
         $tmp2 = tmpfile();
@@ -74,6 +76,7 @@ class ChunkedUploadTest extends TestCase
             'totalChunks' => 2,
             'originalName' => 'test-video.mp4',
             'sessionId' => $sessionId,
+            'sessionToken' => $sessionToken,
         ], [], [
             'file' => $uploadedChunk2
         ]);

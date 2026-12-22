@@ -14,12 +14,12 @@ final class FileAuthorization
 {
     public function isUnauthorizedToModify(string $path): bool
     {
-        if (str_contains($path, '../') || str_contains($path, '..\\') || str_contains($path, "\0")) {
+        if (str_contains($path, "\0") || preg_match('#(^|/|\\\\)\.\.(/|\\\\|$)#', $path) === 1) {
             return true;
         }
 
         if (!config('media-vault.database.enabled', true)) {
-            return false;
+            return !\MohamedSamy902\LaravelMediaVault\Support\TrashPath::isInsideVault($path);
         }
 
         $file = FileUpload::withTrashed()->where('path', $path)->first();

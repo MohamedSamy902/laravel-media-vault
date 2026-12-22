@@ -8,6 +8,8 @@ return [
 
     'storage' => [
         'disk'           => env('MEDIA_VAULT_DISK', env('FILE_UPLOAD_DISK', 'public')),
+        // Null = auto. Public local disks keep trash on the private local disk.
+        'trash_disk'     => env('MEDIA_VAULT_TRASH_DISK'),
         'path'           => env('MEDIA_VAULT_PATH', env('FILE_UPLOAD_PATH', 'uploads')),
         'default_folder' => 'default',
         'cdn'            => [
@@ -193,6 +195,17 @@ return [
             'socket'    => env('CLAMD_SOCKET', 'tcp://127.0.0.1:3310'),
             'fail_mode' => env('CLAMAV_FAIL_MODE', 'closed'), // closed | open
         ],
+        // Browser-executable uploads are rejected even when validation.other is permissive.
+        'blocked_extensions' => ['html', 'htm', 'xhtml', 'shtml', 'js', 'mjs', 'cjs', 'hta', 'htaccess'],
+        'blocked_mimes' => [
+            'text/html',
+            'application/xhtml+xml',
+            'application/javascript',
+            'text/javascript',
+            'application/x-javascript',
+            'application/ecmascript',
+            'text/ecmascript',
+        ],
     ],
 
     // =========================================================================
@@ -226,6 +239,8 @@ return [
         'require_auth' => env('MEDIA_VAULT_UI_REQUIRE_AUTH', env('FILE_UPLOAD_UI_REQUIRE_AUTH', true)),
         // When true (default), mutating dashboard actions require the file owner or a null owner.
         'enforce_ownership' => env('MEDIA_VAULT_UI_ENFORCE_OWNERSHIP', true),
+        // Optional Gate ability. When set, only users who pass it can open the dashboard.
+        'gate' => env('MEDIA_VAULT_UI_GATE'),
         // Add 'auth' manually, or enable ui.require_auth above.
         'middleware'   => ['web'],
     ],

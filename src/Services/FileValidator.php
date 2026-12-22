@@ -46,7 +46,27 @@ final class FileValidator
             throw new RuntimeException($validator->errors()->first());
         }
 
+        $this->assertNotActiveContent($file, $mimeType);
         $this->assertMagicMimeMatches($file, $mimeType);
+    }
+
+    /**
+     * Rejects browser-executable uploads that would become stored XSS on a public disk.
+     */
+    private function assertNotActiveContent(UploadedFile $file, string $mimeType): void
+    {
+        $blockedExtensions = config('media-vault.security.blocked_extensions', []);
+        $blockedMimes = config('media-vault.security.blocked_mimes', []);
+
+        $extension = strtolower(pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION));
+        if ($extension !== '' && in_array($extension, $blockedExtensions, true)) {
+            throw new RuntimeException("File extension [.{$extension}] is not allowed.");
+        }
+
+        $mime = strtolower($mimeType);
+        if (in_array($mime, $blockedMimes, true)) {
+            throw new RuntimeException("MIME type [{$mime}] is not allowed.");
+        }
     }
 
     /**
@@ -60,13 +80,13 @@ final class FileValidator
 
         $realPath = $file->getRealPath();
         if (!$realPath || !is_readable($realPath)) {
-            return;
+            throw new RuntimeException('Unable to inspect uploaded file contents.');
         }
 
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
         $detected = $finfo->file($realPath);
         if (!is_string($detected) || $detected === '') {
-            return;
+            throw new RuntimeException('Unable to detect uploaded file contents.');
         }
 
         $normalize = static function (string $mime): string {

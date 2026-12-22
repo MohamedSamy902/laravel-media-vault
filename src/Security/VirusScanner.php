@@ -195,6 +195,14 @@ class VirusScanner
         $returnCode = 0;
         exec($cmd, $output, $returnCode);
 
-        return $returnCode === 1;
+        if ($returnCode === 1) {
+            return true;
+        }
+
+        if ($returnCode !== 0) {
+            throw new RuntimeException('ClamAV scan failed with exit code ' . $returnCode . '.');
+        }
+
+        return false;
     }
 }
