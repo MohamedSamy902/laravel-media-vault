@@ -24,7 +24,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string      $mime_type
  * @property int         $total_size      Expected total file size in bytes
  * @property int         $total_chunks    Total number of chunks expected
- * @property array       $received_chunks Array indexed by chunk number, true = received
+ * @property array<int, bool> $received_chunks Array indexed by chunk number, true = received
  * @property string      $status          pending | assembling | complete | failed
  * @property string|null $assembled_path  Storage path after all chunks are assembled
  * @property \Illuminate\Support\Carbon|null $expires_at

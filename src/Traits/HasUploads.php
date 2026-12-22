@@ -13,15 +13,23 @@ use MohamedSamy902\LaravelMediaVault\Models\FileUpload;
  *
  * Add this trait to any Eloquent model that owns uploaded files.
  * Provides relationships and helper methods for retrieving media.
+ *
+ * @property \Illuminate\Database\Eloquent\Collection<int, FileUpload> $uploads
  */
 trait HasUploads
 {
     /**
      * Polymorphic relationship to the MediaVault model.
+     *
+     * @return MorphMany<FileUpload, $this>
      */
     public function uploads(): MorphMany
     {
         $model = config('media-vault.database.model', FileUpload::class);
+        if (!is_string($model) || !is_a($model, FileUpload::class, true)) {
+            $model = FileUpload::class;
+        }
+
         return $this->morphMany($model, 'model');
     }
 
@@ -50,6 +58,9 @@ trait HasUploads
 
     /**
      * Alias for {@see attachUpload()}.
+     */
+    /**
+     * @param array<string, mixed> $attributes
      */
     public function markUploadAsUsed(int|FileUpload|string $file, array $attributes = []): FileUpload
     {
@@ -148,7 +159,7 @@ trait HasUploads
      */
     public function getThumbnails(): array
     {
-        $upload = $this->uploads()->images()->latest()->first();
+        $upload = $this->uploads()->where('type', 'image')->latest()->first();
         if (!$upload) {
             return [];
         }

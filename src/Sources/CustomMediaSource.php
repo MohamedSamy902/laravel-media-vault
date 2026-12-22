@@ -107,12 +107,13 @@ class CustomMediaSource implements MediaSourceContract
     {
         $query = $this->modelClass::query();
         
-        if (in_array(\Illuminate\Database\Eloquent\SoftDeletes::class, class_uses_recursive($this->modelClass)) && method_exists($query, 'withTrashed')) {
-            /** @var mixed $query */
+        if (
+            in_array(\Illuminate\Database\Eloquent\SoftDeletes::class, class_uses_recursive($this->modelClass), true)
+            && method_exists($query, 'withTrashed')
+        ) {
             $query->withTrashed();
         }
 
-        
         foreach ($query->cursor() as $model) {
             foreach ($this->fieldsDefinition as $field => $config) {
                 // Nested pivot/table definitions are handled separately.
@@ -122,8 +123,8 @@ class CustomMediaSource implements MediaSourceContract
 
                 $path = $model->getAttribute($field);
                 if (!$path) continue;
-                
-                $isMultiple = is_array($config) && ($config['multiple'] ?? false);
+
+                $isMultiple = (bool) ($config['multiple'] ?? false);
                 $paths = $isMultiple ? (is_string($path) ? json_decode($path, true) : $path) : [$path];
 
                 if (!is_array($paths)) continue;
@@ -263,8 +264,10 @@ class CustomMediaSource implements MediaSourceContract
         foreach ($sourceManager->getRegisteredModels() as $modelClass) {
             $fields = $sourceManager->getModelFields($modelClass);
             $query = $modelClass::query();
-            if (in_array(\Illuminate\Database\Eloquent\SoftDeletes::class, class_uses_recursive($modelClass)) && method_exists($query, 'withTrashed')) {
-                /** @var mixed $query */
+            if (
+                in_array(\Illuminate\Database\Eloquent\SoftDeletes::class, class_uses_recursive($modelClass), true)
+                && method_exists($query, 'withTrashed')
+            ) {
                 $query->withTrashed();
             }
             

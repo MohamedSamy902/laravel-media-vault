@@ -254,9 +254,9 @@ final class StorageManager
                 default => $d,
             };
 
-            $targetPath = method_exists($diskStorage, 'path') ? $diskStorage->path($fullPath) : null;
+            $targetPath = $diskStorage->path($fullPath);
 
-            if ($targetPath !== null && $sourcePath !== '' && file_exists($sourcePath)) {
+            if ($sourcePath !== '' && file_exists($sourcePath)) {
                 $targetDir = dirname($targetPath);
                 if (!is_dir($targetDir) && !mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
                     // Directory creation failed, fallback to Flysystem
@@ -329,9 +329,9 @@ final class StorageManager
 
         // Prefer the already-processed main file so thumbs match convert_to format.
         $sourcePath = $file->getRealPath() ?: '';
-        if (method_exists($diskStorage, 'path') && $diskStorage->exists($fullPath)) {
+        if ($diskStorage->exists($fullPath)) {
             $processedPath = $diskStorage->path($fullPath);
-            if (is_string($processedPath) && is_file($processedPath)) {
+            if (is_file($processedPath)) {
                 $sourcePath = $processedPath;
             }
         }

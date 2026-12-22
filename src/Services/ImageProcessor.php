@@ -118,8 +118,22 @@ final class ImageProcessor implements ImageProcessorContract
                     Log::warning("Disallowed image filter skipped: {$filter}");
                     continue;
                 }
-                if (method_exists($image, $filter)) {
-                    $image->$filter($value);
+                if ($filter === 'greyscale') {
+                    $image->greyscale();
+                } elseif ($filter === 'flip') {
+                    in_array($value, ['h', 'horizontal', 'flop'], true) ? $image->flop() : $image->flip();
+                } elseif ($filter === 'brightness') {
+                    $image->brightness((int) $value);
+                } elseif ($filter === 'contrast') {
+                    $image->contrast((int) $value);
+                } elseif ($filter === 'blur') {
+                    $image->blur((int) $value);
+                } elseif ($filter === 'sharpen') {
+                    $image->sharpen((int) $value);
+                } elseif ($filter === 'pixelate') {
+                    $image->pixelate((int) $value);
+                } elseif ($filter === 'rotate') {
+                    $image->rotate((float) $value);
                 }
             }
 

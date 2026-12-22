@@ -29,11 +29,15 @@ trait HasMediaFields
     /**
      * Get the definition of media fields for this model.
      *
-     * @return array
+     * @return array<string, array<string, mixed>>
      */
     public function getMediaFieldsDefinition(): array
     {
-        return $this->mediaFields ?? [];
+        if (!isset($this->mediaFields) || !is_array($this->mediaFields)) {
+            return [];
+        }
+
+        return $this->mediaFields;
     }
 
     /**

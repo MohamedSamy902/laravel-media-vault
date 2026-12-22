@@ -25,7 +25,7 @@ use MohamedSamy902\LaravelMediaVault\Support\MediaUrl;
  * @property string|null $model_type      Polymorphic owner type (optional linkage)
  * @property int|null    $model_id        Polymorphic owner ID (optional linkage)
  * @property bool        $is_used         Whether any model references this file
- * @property array|null  $metadata        JSON storage for extra info like thumbnail paths
+ * @property array<string, mixed>|null  $metadata        JSON storage for extra info like thumbnail paths
  * @property string      $url             Public URL accessor
  * @property \Illuminate\Support\Carbon|null $deleted_at
  * @property \Illuminate\Support\Carbon|null $created_at

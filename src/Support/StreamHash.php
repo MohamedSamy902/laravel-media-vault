@@ -19,9 +19,9 @@ final class StreamHash
 
         try {
             $local = $filesystem->path($path);
-            if (is_string($local) && is_file($local)) {
+            if (is_file($local)) {
                 $hash = hash_file('md5', $local);
-                if (is_string($hash) && $hash !== '') {
+                if (is_string($hash)) {
                     return $hash;
                 }
             }

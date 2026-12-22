@@ -94,7 +94,7 @@ final class UrlDownloader
                 $status = $head->status();
                 if ($status === 429) {
                     $retryHeader = $head->header('Retry-After');
-                    $retryAfter = (int) ($retryHeader !== null && $retryHeader !== '' ? $retryHeader : 60);
+                    $retryAfter = (int) ($retryHeader !== '' ? $retryHeader : 60);
                     throw new RateLimitExceededException("Rate limit exceeded (HTTP 429) when accessing [{$url}].", $retryAfter);
                 }
                 throw new RuntimeException("Cannot access [{$url}]. HTTP status: {$status}.");
@@ -127,7 +127,7 @@ final class UrlDownloader
                 $status = $response->status();
                 if ($status === 429) {
                     $retryHeader = $response->header('Retry-After');
-                    $retryAfter = (int) ($retryHeader !== null && $retryHeader !== '' ? $retryHeader : 60);
+                    $retryAfter = (int) ($retryHeader !== '' ? $retryHeader : 60);
                     throw new RateLimitExceededException("Rate limit exceeded (HTTP 429) when downloading [{$url}].", $retryAfter);
                 }
                 throw new RuntimeException("Failed to download [{$url}]. HTTP status: {$status}.");

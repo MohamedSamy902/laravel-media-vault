@@ -296,7 +296,7 @@ final class ResumableUploadService
             'total_chunks'    => $session->total_chunks,
             'received_count'  => count($receivedChunks),
             'received_chunks' => $receivedChunks,
-            'missing_chunks'  => array_values($session->missingChunks()),
+            'missing_chunks'  => $session->missingChunks(),
             'expires_at'      => $session->expires_at?->toIso8601String(),
         ];
     }

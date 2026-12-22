@@ -203,13 +203,14 @@ class MediaManagerController extends Controller
             return response()->json(['status' => true, 'preview' => ['count' => 0, 'token' => null]]);
         }
 
-        $paths = array_map(fn ($encoded) => base64_decode((string) $encoded), $encodedPaths);
-        $paths = array_values(array_filter(
-            $paths,
-            fn ($path) => is_string($path)
-                && $path !== ''
-                && !$this->authorization->isUnauthorizedToModify($path)
-        ));
+        $paths = [];
+        foreach ($encodedPaths as $encoded) {
+            $decoded = base64_decode((string) $encoded, true);
+            if (!is_string($decoded) || $decoded === '' || $this->authorization->isUnauthorizedToModify($decoded)) {
+                continue;
+            }
+            $paths[] = $decoded;
+        }
 
         $preview = $guard->preview($paths, 'dashboard', $request->boolean('force'));
 
